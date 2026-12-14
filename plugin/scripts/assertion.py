@@ -700,14 +700,14 @@ def _list_spaces(a, sid, spaces, personal, default_id) -> int:
     for ws, label, who in rows:
         print(f"  {ws.ljust(w0)}  {label.ljust(w1)}  {who}".rstrip())
     print("")
-    cmd = _space_cmd(a.client)
-    print(f"Switch this session: {cmd} <name>. Back to your own: {cmd} personal.")
+    print(f"Switch this session: {_how(a.client, '<name>', 'switch to <name>', skill=True)}. "
+          f"Back to your own: {_how(a.client, 'personal', 'switch to personal')}.")
     print("Change the default for new sessions at studio.assertion-ai.com/agent")
     return 0
 
 
 def _switch_space(a, sid, name, spaces, personal) -> int:
-    cmd = _space_cmd(a.client)
+    back = _how(a.client, "personal", "switch to personal")
     want = name.strip().lower()
     if want in ("personal", "home", personal.lower()):
         target, label, members = personal, "your personal space", 1
@@ -737,12 +737,12 @@ def _switch_space(a, sid, name, spaces, personal) -> int:
             print(f"This session now reads from and saves memory to {label}{shared}.")
             print("Other sessions, and sessions you start later, are unaffected.")
             if target != personal:
-                print(f"Anything you work on in this session from here on is visible to its members. Undo: {cmd} personal")
+                print(f"Anything you work on in this session from here on is visible to its members. Undo: {back}")
             return 0
     print(f"This session switches to {label}{shared} from your next message.")
     print("Other sessions, and sessions you start later, are unaffected.")
     if target != personal:
-        print(f"From then on, what you work on in this session is visible to its members. Undo: {cmd} personal")
+        print(f"From then on, what you work on in this session is visible to its members. Undo: {back}")
     return 0
 
 
@@ -778,7 +778,8 @@ def _repo_mapping(a, spaces, personal, default_id) -> int:
     repository begin in. The repository is the one the hooks report (_repo), so a subfolder or a
     linked worktree of it is the same repository. Only a mapping made here (source=plugin_map)
     starts chats; any other binding on the repo is reported, and never removed, as something else."""
-    cmd = _space_cmd(a.client)
+    map_it = _how(a.client, "--map-repo <space>", "map this repo to <space>", skill=True)
+    unmap_it = _how(a.client, "--unmap-repo", "unmap this repo")
     rid = _repo.repo_id(a.repo_dir or os.getcwd())
     default_label = _space_label(default_id, spaces, personal)
     if not rid:
@@ -808,8 +809,9 @@ def _repo_mapping(a, spaces, personal, default_id) -> int:
                   f"of that space, so new chats in it use your default space ({default_label}).")
         else:
             print(f"Repository {rid} is not mapped. New chats in it use your default space ({default_label}).")
-            print(f"It has {OTHER_LINK}. Run {cmd} --map-repo <space> to choose a space for new chats.")
-        print(f"Map it: {cmd} --map-repo <space>. Remove the mapping: {cmd} --unmap-repo.")
+            print(f"It has {OTHER_LINK}. " + (f"Run {map_it} to choose a space for new chats." if a.client in _SLASH
+                                              else f"To choose a space for new chats, {map_it}."))
+        print(f"Map it: {map_it}. Remove the mapping: {unmap_it}.")
         return 0
 
     if a.unmap_repo:
@@ -848,17 +850,26 @@ def _repo_mapping(a, spaces, personal, default_id) -> int:
     if d.get("source") != MAP_SOURCE:
         print("The memory server doesn't start chats from a mapping yet, so for now new chats still use "
               f"your default space ({default_label}). After it is updated, run this again to use it.")
-        print(f"Undo: {cmd} --unmap-repo.")
+        print(f"Undo: {unmap_it}.")
         return 0
     if ws and current and not mine:
         print("This replaced the repository's shared-project link (or a mapping saved before an update).")
     print("New chats you start in this repository, from any subfolder or worktree, begin in that space.")
-    print(f'This chat stays where it is; to move it now: {cmd} "{want}". Undo: {cmd} --unmap-repo.')
+    move = (f'{_SLASH[a.client]} "{want}"' if a.client in _SLASH else f'ask Codex to switch to "{want}"')
+    print(f"This chat stays where it is; to move it now: {move}. Undo: {unmap_it}.")
     return 0
 
 
-def _space_cmd(client: str) -> str:
-    return {"claude-code": "/assertion:space", "cursor": "/assertion-space"}.get(client, "the assertion-space skill")
+_SLASH = {"claude-code": "/assertion:space", "cursor": "/assertion-space"}
+
+
+def _how(client: str, args: str, ask: str, skill: bool = False) -> str:
+    """How the user does a space action in their client: the slash command in Claude Code and
+    Cursor; in Codex (no slash command, only the assertion-space skill) a request in words, which
+    the skill turns into the command."""
+    if client in _SLASH:
+        return f"{_SLASH[client]} {args}"
+    return f'ask Codex to "{ask}"' + (" (assertion-space skill)" if skill else "")
 
 
 def _login_hint(client: str) -> str:

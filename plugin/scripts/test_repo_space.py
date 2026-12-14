@@ -132,6 +132,7 @@ class Fake(BaseHTTPRequestHandler):
         if u.path == "/memory/working-set": return self._send(200, "## memory")
         if u.path == "/memory/recap": return self._send(200, "recap")
         if u.path == "/memory/update": return self._send(200, {"ok": True})
+        if u.path.endswith("/tool") and (body or {}).get("name") == "use_space": return self._send(200, {"switched": True})
         self._send(404, {})
     def do_GET(self): self._handle("GET")
     def do_POST(self): self._handle("POST")
@@ -289,6 +290,60 @@ check("unmap-repo on an older server: removes nothing and says why", rc == 1 and
 OLD_SERVER[0] = False; BIND.clear()
 rc, out, err = space("--map-repo", "x", "--unmap-repo", cwd=app)
 check("map-repo and unmap-repo together: refused by the parser", rc != 0)
+
+# ---- 6b. the hints name each client's own way to act -----------------------------------------
+# Claude Code and Cursor: their slash command, unchanged. Codex has no slash command, only the
+# assertion-space skill, so its hints are requests in words that the skill maps to the command.
+HOW = {
+    "claude-code": dict(
+        map_it="Map it: /assertion:space --map-repo <space>. Remove the mapping: /assertion:space --unmap-repo.",
+        move='This chat stays where it is; to move it now: /assertion:space "Team Alpha". Undo: /assertion:space --unmap-repo.',
+        other="Run /assertion:space --map-repo <space> to choose a space for new chats.",
+        listing="Switch this session: /assertion:space <name>. Back to your own: /assertion:space personal.",
+        undo_switch="Undo: /assertion:space personal",
+        undo_old="Undo: /assertion:space --unmap-repo."),
+    "cursor": dict(
+        map_it="Map it: /assertion-space --map-repo <space>. Remove the mapping: /assertion-space --unmap-repo.",
+        move='This chat stays where it is; to move it now: /assertion-space "Team Alpha". Undo: /assertion-space --unmap-repo.',
+        other="Run /assertion-space --map-repo <space> to choose a space for new chats.",
+        listing="Switch this session: /assertion-space <name>. Back to your own: /assertion-space personal.",
+        undo_switch="Undo: /assertion-space personal",
+        undo_old="Undo: /assertion-space --unmap-repo."),
+    "codex": dict(
+        map_it='Map it: ask Codex to "map this repo to <space>" (assertion-space skill). Remove the mapping: ask Codex to "unmap this repo".',
+        move='This chat stays where it is; to move it now: ask Codex to switch to "Team Alpha". Undo: ask Codex to "unmap this repo".',
+        other='To choose a space for new chats, ask Codex to "map this repo to <space>" (assertion-space skill).',
+        listing='Switch this session: ask Codex to "switch to <name>" (assertion-space skill). Back to your own: ask Codex to "switch to personal".',
+        undo_switch='Undo: ask Codex to "switch to personal"',
+        undo_old='Undo: ask Codex to "unmap this repo".'),
+}
+for client, want in HOW.items():
+    def sp(*args):
+        return script("assertion.py", None, ("space", "--client", client, *args), cwd=app)
+    BIND.clear()
+    outs = {}
+    outs["map_it"] = sp("--show-repo")[1]
+    outs["move"] = sp("--map-repo", "Team Alpha")[1]
+    BIND["Acme/app"] = ("project_1a2b3c4d_shared", None)
+    outs["other"] = sp("--show-repo")[1]
+    BIND.clear()
+    outs["listing"] = sp()[1]
+    outs["undo_switch"] = sp("team-alpha")[1]
+    OLD_SERVER[0] = True
+    outs["undo_old"] = sp("--map-repo", "Team Alpha")[1]
+    OLD_SERVER[0] = False; BIND.clear()
+    for k, line in want.items():
+        check(f"hint ({client}, {k}): {line}", line in outs[k].splitlines() or any(line in l for l in outs[k].splitlines()), outs[k])
+    allout = "\n".join(outs.values())
+    if client == "codex":
+        check("hint (codex): never 'the assertion-space skill <args>' or a slash command",
+              "the assertion-space skill" not in allout and "/assertion" not in allout and "--map-repo" not in allout
+              and "--unmap-repo" not in allout, allout)
+# the Codex skill tells the model how to turn those requests into the command
+_skill = open(os.path.join(HERE, "..", "codex", "skills", "assertion-space", "SKILL.md")).read()
+check("codex skill: 'map this repo to X' -> --map-repo, 'unmap this repo' -> --unmap-repo, 'switch to X' -> the name",
+      "map this repo to" in _skill and "unmap this repo" in _skill and "switch to" in _skill
+      and '--map-repo "X"' in _skill and "--unmap-repo" in _skill and "--show-repo" in _skill, _skill)
 
 shutil.rmtree(T, ignore_errors=True); shutil.rmtree(HOME, ignore_errors=True)
 print("ALL PASS" if not fails else f"{fails} FAILED")
