@@ -56,6 +56,13 @@ one = repo("one-remote", ("upstream", "https://github.com/Acme/app.git"))
 two = repo("two-remotes", ("upstream", "https://github.com/Acme/app.git"), ("fork", "git@github.com:me/app.git"))
 renamed = repo("my-copy", ("origin", "https://github.com/Acme/app"))
 outside = os.path.join(T, "outside"); os.makedirs(outside)
+# a bare repository with two worktrees and no remote (the common dir is bare.git, not .git)
+_seed = repo("seed")
+subprocess.run(["git", "clone", "-q", "--bare", _seed, os.path.join(T, "proj.git")], check=True, capture_output=True)
+git(os.path.join(T, "proj.git"), "remote", "remove", "origin")
+git(os.path.join(T, "proj.git"), "worktree", "add", "-q", os.path.join(T, "proj-main"), "HEAD")
+git(os.path.join(T, "proj.git"), "worktree", "add", "-q", os.path.join(T, "proj-feature"), "-b", "f")
+os.makedirs(os.path.join(T, "proj-feature", "lib"))
 
 for label, cwd, want in [
     ("repo root", app, "Acme/app"),
@@ -70,6 +77,9 @@ for label, cwd, want in [
     ("no origin, two remotes: main checkout name", two, "two-remotes"),
     ("clone in a differently named folder", renamed, "Acme/app"),
     ("outside any repository", outside, ""),
+    ("bare repo, no remote: first worktree reads as the bare repo's name", os.path.join(T, "proj-main"), "proj"),
+    ("bare repo, no remote: second worktree reads the same", os.path.join(T, "proj-feature"), "proj"),
+    ("bare repo, no remote: a worktree subfolder reads the same", os.path.join(T, "proj-feature", "lib"), "proj"),
     ("a directory that doesn't exist", os.path.join(T, "nope"), ""),
 ]:
     got = _repo.repo_id(cwd)
@@ -80,9 +90,10 @@ with open(os.path.join(T, "app-feature", ".git")) as f:
 # ---- 3. fake backend -------------------------------------------------------------------------
 KEY = "sk-test-" + secrets.token_hex(8)
 CALLS = []                         # (method, path, query, body, headers)
-BIND = {}                          # repo -> workspace
-EFF = [None]
-OLD_SERVER = [False]               # a memory server that predates binding sources                       # the effective_space the fake delta reports
+BIND = {}                          # repo -> (workspace, source)
+EFF = [None]                       # the effective_space the fake delta reports
+OLD_SERVER = [False]               # a memory server that predates binding sources
+UNREACHABLE = set()                # spaces the user is no longer a member of
 SPACES = {"default_for_new_sessions": "personal", "personal": "home_u1",
           "spaces": [{"workspace": "home_u1", "name": "home_u1", "member_count": 1, "is_owner": True},
                      {"workspace": "team-alpha", "name": "Team Alpha", "member_count": 3, "is_owner": False}]}
@@ -103,7 +114,9 @@ class Fake(BaseHTTPRequestHandler):
             if method == "GET":
                 ws, src = BIND.get(q.get("repo"), (None, None))
                 out = {"project": q.get("repo"), "workspace": ws}
-                if not OLD_SERVER[0]: out.update(source=src, starts_sessions=bool(ws) and src == "plugin_map")
+                if not OLD_SERVER[0]:
+                    out.update(source=src, reachable=bool(ws) and ws not in UNREACHABLE,
+                               starts_sessions=bool(ws) and src == "plugin_map" and ws not in UNREACHABLE)
                 return self._send(200, out)
             ws = body.get("workspace")
             if ws and ws not in ("home_u1", "team-alpha"): return self._send(400, {"error": "You're not a member of that space."})
@@ -221,9 +234,44 @@ check("map-repo outside a repository: refuses, nothing sent", rc == 1 and "not i
 # a binding share_project wrote (no source) is not a mapping for new chats
 BIND["Acme/app"] = ("project_1a2b3c4d_shared", None)
 rc, out, err = space("--show-repo", cwd=app)
-check("show-repo with a share_project binding: not mapped, default applies, the link is explained",
+check("show-repo with a non-plugin binding: not mapped, default applies, the link is explained without assuming a share",
       rc == 0 and "Repository Acme/app is not mapped" in out and "your default space (personal)" in out
-      and "shared-project link" in out and "project_1a2b3c4d_shared" not in out, out + err)
+      and "from a shared project, or a mapping saved before an update" in out and "--map-repo <space>" in out
+      and "project_1a2b3c4d_shared" not in out, out + err)
+# F8: unmap leaves a non-plugin binding alone
+CALLS.clear()
+rc, out, err = space("--unmap-repo", cwd=app)
+check("unmap-repo with only a non-plugin binding: says there's no mapping, leaves the record, posts nothing",
+      rc == 0 and "has no mapping to remove" in out and "left as it is" in out
+      and BIND == {"Acme/app": ("project_1a2b3c4d_shared", None)}
+      and not [c for c in calls("/me/project-binding") if c[0] == "POST"], out + err)
+# F8: map over a non-plugin binding says it replaced it
+rc, out, err = space("--map-repo", "team-alpha", cwd=app)
+check("map-repo over a non-plugin binding: maps and says it replaced the shared-project link",
+      rc == 0 and BIND == {"Acme/app": ("team-alpha", "plugin_map")} and "This replaced the repository's shared-project link" in out, out + err)
+rc, out, err = space("--map-repo", "personal", cwd=app)
+check("map-repo over the user's own mapping: no 'replaced' line", rc == 0 and "replaced" not in out, out)
+# F1: mapped, but the user is no longer a member of the space
+BIND["Acme/app"] = ("team-alpha", "plugin_map"); UNREACHABLE.add("team-alpha")
+rc, out, err = space("--show-repo", cwd=app)
+check("show-repo, mapped but no longer a member: says so and that new chats use the default",
+      rc == 0 and "is mapped to Team Alpha" in out and "you're no longer a member of that space" in out
+      and "your default space (personal)" in out and "begin in that space" not in out, out + err)
+UNREACHABLE.clear()
+rc, out, err = space("--unmap-repo", cwd=app)
+check("unmap-repo with the user's own mapping: removed", rc == 0 and BIND == {} and "no longer mapped" in out, out)
+# F9: a multi-word space name, typed with or without quotes
+rc, out, err = space("--map-repo", "Team", "Alpha", cwd=app)
+check("map-repo Team Alpha (unquoted words): maps to the team space", rc == 0 and BIND == {"Acme/app": ("team-alpha", "plugin_map")}, out + err)
+BIND.clear()
+_cmd = open(os.path.join(HERE, "..", "commands", "space.md")).read().split("!`", 1)[1].split("`", 1)[0]
+for typed in ('--map-repo "Team Alpha"', "--map-repo Team Alpha"):
+    BIND.clear()
+    line = (_cmd.replace("${CLAUDE_PLUGIN_ROOT}", os.path.dirname(HERE)).replace("${CLAUDE_SESSION_ID}", SID)
+                .replace("$ARGUMENTS", typed))          # Claude Code substitutes $ARGUMENTS as text
+    p = subprocess.run(["bash", "-c", line], env=env(), cwd=app, capture_output=True, text=True, timeout=60)
+    check(f"/assertion:space {typed}: the command line maps to the team space",
+          p.returncode == 0 and BIND == {"Acme/app": ("team-alpha", "plugin_map")}, p.stdout + p.stderr)
 BIND.clear()
 # a memory server that predates binding sources: the mapping is saved but can't start chats yet
 OLD_SERVER[0] = True
@@ -231,6 +279,13 @@ rc, out, err = space("--map-repo", "Team Alpha", cwd=app)
 check("map-repo on an older server: saved, but says new chats still use the default",
       rc == 0 and "Mapped repository Acme/app" in out and "doesn't start chats from a mapping yet" in out
       and "New chats you start in this repository" not in out, out + err)
+rc, out, err = space("--show-repo", cwd=app)
+check("show-repo on an older server: mapping saved but not used for new chats until the server update",
+      rc == 0 and "has a mapping saved to Team Alpha" in out and "doesn't use mappings for new chats yet" in out
+      and "begin in that space" not in out, out + err)
+rc, out, err = space("--unmap-repo", cwd=app)
+check("unmap-repo on an older server: removes nothing and says why", rc == 1 and "nothing was removed" in out
+      and BIND.get("Acme/app", (None,))[0] == "team-alpha", out + err)
 OLD_SERVER[0] = False; BIND.clear()
 rc, out, err = space("--map-repo", "x", "--unmap-repo", cwd=app)
 check("map-repo and unmap-repo together: refused by the parser", rc != 0)

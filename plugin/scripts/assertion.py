@@ -769,10 +769,15 @@ def _binding(method: str, body=None, query: dict | None = None):
     return _http(method, url, body, {"x-api-key": _creds.api_key()})
 
 
+OTHER_LINK = ("a link that doesn't set where new chats start (from a shared project, or a mapping "
+              "saved before an update)")
+
+
 def _repo_mapping(a, spaces, personal, default_id) -> int:
     """space --map-repo NAME | --unmap-repo | --show-repo: which space NEW chats started in this
     repository begin in. The repository is the one the hooks report (_repo), so a subfolder or a
-    linked worktree of it is the same repository."""
+    linked worktree of it is the same repository. Only a mapping made here (source=plugin_map)
+    starts chats; any other binding on the repo is reported, and never removed, as something else."""
     cmd = _space_cmd(a.client)
     rid = _repo.repo_id(a.repo_dir or os.getcwd())
     default_label = _space_label(default_id, spaces, personal)
@@ -780,26 +785,44 @@ def _repo_mapping(a, spaces, personal, default_id) -> int:
         print("This folder is not inside a git repository, so there is no repository to map. "
               f"New chats here use your default space ({default_label}).")
         return 1
+    status, cur = _binding("GET", query={"repo": rid})
+    if status != 200 or not isinstance(cur, dict):
+        print(f"Could not read the mapping for {rid} ({status or cur}). Try again in a minute. Nothing changed.")
+        return 1
+    ws = cur.get("workspace")
+    current = "starts_sessions" in cur          # a server that knows mapping sources
+    mine = current and cur.get("source") == MAP_SOURCE
+
     if a.show_repo:
-        status, d = _binding("GET", query={"repo": rid})
-        if status != 200 or not isinstance(d, dict):
-            print(f"Could not read the mapping for {rid} ({status or d}). Try again in a minute.")
-            return 1
-        ws = d.get("workspace")
-        # Only a mapping made here starts new chats; a server that predates `starts_sessions`
-        # can't say, so a mapping there reads as set.
-        starts = d.get("starts_sessions", bool(ws))
-        if ws and starts:
+        if not ws:
+            print(f"Repository {rid} is not mapped. New chats in it use your default space ({default_label}).")
+        elif not current:
+            print(f"Repository {rid} has a mapping saved to {_space_label(ws, spaces, personal)}, but this memory "
+                  "server doesn't use mappings for new chats yet. Until it is updated, new chats in it use your "
+                  f"default space ({default_label}).")
+        elif mine and cur.get("starts_sessions"):
             print(f"Repository {rid} is mapped to {_space_label(ws, spaces, personal)}.")
             print("New chats started in it (from any subfolder or worktree) begin in that space.")
+        elif mine:
+            print(f"Repository {rid} is mapped to {_space_label(ws, spaces, personal)}, but you're no longer a member "
+                  f"of that space, so new chats in it use your default space ({default_label}).")
         else:
             print(f"Repository {rid} is not mapped. New chats in it use your default space ({default_label}).")
-            if ws:
-                print("(It also has a shared-project link, from when its memory was shared; that link "
-                      "doesn't change where new chats start.)")
+            print(f"It has {OTHER_LINK}. Run {cmd} --map-repo <space> to choose a space for new chats.")
         print(f"Map it: {cmd} --map-repo <space>. Remove the mapping: {cmd} --unmap-repo.")
         return 0
+
     if a.unmap_repo:
+        if ws and not current:
+            print("This memory server can't tell a mapping from other links yet, so nothing was removed. "
+                  f"Its mapping isn't used for new chats until the server is updated; new chats use your "
+                  f"default space ({default_label}).")
+            return 1
+        if not mine:
+            print(f"Repository {rid} has no mapping to remove. New chats in it use your default space ({default_label}).")
+            if ws:
+                print(f"It has {OTHER_LINK}; that was left as it is.")
+            return 0
         status, d = _binding("POST", {"repo": rid, "workspace": None})
         if status != 200:
             print(f"Could not remove the mapping for {rid} ({(d or {}).get('error') if isinstance(d, dict) else d or status}). Nothing changed.")
@@ -807,10 +830,13 @@ def _repo_mapping(a, spaces, personal, default_id) -> int:
         print(f"Repository {rid} is no longer mapped. New chats in it use your default space ({default_label}).")
         print("Chats already open keep the space they started in.")
         return 0
-    found = _find_space(a.map_repo, spaces, personal)
+
+    # Words after the space name belong to it (`--map-repo Team Alpha` typed without quotes).
+    want = " ".join([a.map_repo] + list(a.name or [])).strip()
+    found = _find_space(want, spaces, personal)
     if not found:
         names = ", ".join(["personal"] + [s["workspace"] for s in spaces])
-        print(f'No space called "{a.map_repo}". Yours: {names}. Nothing changed.')
+        print(f'No space called "{want}". Yours: {names}. Nothing changed.')
         return 1
     target, label = found
     status, d = _binding("POST", {"repo": rid, "workspace": target, "source": MAP_SOURCE})
@@ -821,11 +847,13 @@ def _repo_mapping(a, spaces, personal, default_id) -> int:
     print(f"Mapped repository {rid} to {label}.")
     if d.get("source") != MAP_SOURCE:
         print("The memory server doesn't start chats from a mapping yet, so for now new chats still use "
-              f"your default space ({default_label}); this mapping takes effect once it does.")
+              f"your default space ({default_label}). After it is updated, run this again to use it.")
         print(f"Undo: {cmd} --unmap-repo.")
         return 0
+    if ws and current and not mine:
+        print("This replaced the repository's shared-project link (or a mapping saved before an update).")
     print("New chats you start in this repository, from any subfolder or worktree, begin in that space.")
-    print(f"This chat stays where it is; to move it now: {cmd} {a.map_repo}. Undo: {cmd} --unmap-repo.")
+    print(f'This chat stays where it is; to move it now: {cmd} "{want}". Undo: {cmd} --unmap-repo.')
     return 0
 
 

@@ -9,7 +9,8 @@ happens to be inside the repository, and on every machine and every clone:
      and `ssh://git@git.example.com:7999/acme/app.git` all read `Acme/app` / `acme/app`;
   2. no `origin` but exactly one remote: that remote, the same way;
   3. no usable remote: the main checkout's directory name, taken from git's COMMON dir, so a linked
-     worktree (`git worktree add ../app-feature`) reads the same as the checkout it came from;
+     worktree (`git worktree add ../app-feature`) reads the same as the checkout it came from (for
+     a bare repository `app.git` with worktrees: `app`);
   4. not in a repository (or git missing): "".
 
 Subdirectories need nothing special: git answers for the repository that contains them. Stdlib-
@@ -65,13 +66,22 @@ def _remote_url(cwd: str) -> str:
 
 
 def _checkout_name(cwd: str) -> str:
-    """The main checkout's directory name (the parent of the common `.git` dir), else the
-    toplevel's name (a submodule's common dir lives under the superproject's .git/modules)."""
+    """The repository's name from git's COMMON dir, which every linked worktree shares: the parent
+    folder's name for an ordinary `<name>/.git`, else the common dir's own name minus `.git` (a bare
+    repository `app.git` with worktrees, or a submodule under .git/modules/<name>). Falls back to the
+    toplevel's name if git can't say."""
     common = _git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    if common and not os.path.isabs(common):          # git < 2.31 ignores --path-format
+    common = common.splitlines()[-1] if common else ""  # git < 2.31 echoes the unknown flag first
+    if common and not os.path.isabs(common):          # ...and answers relative to cwd
         common = os.path.normpath(os.path.join(cwd, common))
-    if common and os.path.basename(common.rstrip("/")) == ".git":
-        return os.path.basename(os.path.dirname(common.rstrip("/")))
+    common = (common or "").rstrip("/")
+    if common:
+        base = os.path.basename(common)
+        if base == ".git":
+            return os.path.basename(os.path.dirname(common))
+        name = re.sub(r"\.git$", "", base, flags=re.I)
+        if name:
+            return name
     top = _git(cwd, "rev-parse", "--show-toplevel")
     return os.path.basename(top) if top else ""
 

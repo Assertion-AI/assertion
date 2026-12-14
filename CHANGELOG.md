@@ -13,6 +13,9 @@ becomes a GitHub release when it reaches `main`.
   session that is already open (naming a space still does). Only a mapping made this way starts
   chats; a repository whose memory was shared elsewhere keeps your default. Needs the matching
   memory server; on an older one the mapping is saved and the command says it isn't used yet.
+  `--show-repo` says when a mapping can't be used (you're no longer a member of its space, or the
+  server isn't updated yet). `--unmap-repo` removes only a mapping made with `--map-repo`; another
+  link on the repository is left alone. Space names of several words work with or without quotes.
 - The session-start hook now names the session and its repository on its first memory read, so a
   session is pinned to its space before anything is injected, and the working set it starts with
   comes from the same space as every later read and capture. The lens refresh (`/expand`) names the
@@ -22,7 +25,7 @@ becomes a GitHub release when it reaches `main`.
   read your account default, which can differ from the session's space.
 - One repository id everywhere: the `origin` remote as `owner/name` (any URL form, including
   `ssh://` with a port), else the only remote, else the main checkout's folder name, so a linked
-  worktree reads the same as its checkout. Capture provenance uses the same id.
+  worktree reads the same as its checkout (a bare repository `app.git` with worktrees reads `app`). Capture provenance uses the same id.
 
 ## [0.3.9] — 2026-09-27
 
