@@ -16,8 +16,8 @@ becomes a GitHub release when it reaches `main`.
   `--show-repo` says when a mapping can't be used (you're no longer a member of its space, or the
   server isn't updated yet). `--unmap-repo` removes only a mapping made with `--map-repo`; another
   link on the repository is left alone. Space names of several words work with or without quotes.
-- In Codex, the space command's hints are now requests in words ("ask Codex to \"map this repo to
-  <space>\"", "ask Codex to switch to \"<space>\"") instead of command flags, and the
+- In Codex, the space command's hints are now requests in words (ask Codex to "map this repo to
+  <space>", ask Codex to switch to "<space>") instead of command flags, and the
   `assertion-space` skill says how to turn those requests into the command.
 - The session-start hook now names the session and its repository on its first memory read, so a
   session is pinned to its space before anything is injected, and the working set it starts with
