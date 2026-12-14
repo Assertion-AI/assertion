@@ -3,6 +3,22 @@
 Notable changes to the Assertion plugin for Claude Code, Cursor and Codex. Each version here
 becomes a GitHub release when it reaches `main`.
 
+## [0.3.10] — 2026-12-14
+
+- Map a repository to a memory space: `/assertion:space --map-repo <space>` (Cursor:
+  `/assertion-space --map-repo <space>`; Codex: ask the `assertion-space` skill to map this
+  repository). New sessions started in that repository, from any subfolder or linked worktree,
+  begin in that space; repositories you haven't mapped, and folders outside a repository, keep your
+  default. `--show-repo` shows the mapping and `--unmap-repo` removes it. A mapping doesn't move a
+  session that is already open (naming a space still does). Needs the matching memory server.
+- The session-start hook now names the session and its repository on its first memory read, so a
+  session is pinned to its space before anything is injected, and the working set it starts with
+  comes from the same space as every later read and capture. The lens refresh (`/expand`) names the
+  session too.
+- One repository id everywhere: the `origin` remote as `owner/name` (any URL form, including
+  `ssh://` with a port), else the only remote, else the main checkout's folder name, so a linked
+  worktree reads the same as its checkout. Capture provenance uses the same id.
+
 ## [0.3.9] — 2026-09-27
 
 - Sign out with `/assertion:logout` (Cursor: `/assertion-logout`; Codex: the `assertion-logout`

@@ -1,6 +1,6 @@
 ---
 name: assertion-space
-description: Show the user's Assertion memory spaces, or switch this session to one. Use when the user asks which memory space they are in, to list spaces, or to switch spaces.
+description: Show the user's Assertion memory spaces, switch this session to one, or map the current repository to a space so new sessions there start in it. Use when the user asks which memory space they are in, to list spaces, to switch spaces, or to make a repository always use a space.
 ---
 
 Run exactly one command, from this skill's directory. To list spaces:
@@ -12,6 +12,11 @@ python3 ../../../scripts/assertion.py space --client codex
 To switch, add the space name the user gave, in quotes, to the end of that command (use
 `personal` for their own space). The user naming the space is the confirmation; if they only
 hinted at a space, ask which one before switching.
+
+To make NEW sessions started in this session's repository begin in a space (from any subfolder or
+worktree of it), add `--map-repo "<space>"` and `--repo-dir "<the directory this session is working
+in>"` to that command. `--unmap-repo` removes the mapping and `--show-repo` shows it (both also
+with `--repo-dir`). Mapping doesn't move this session; switching (above) does.
 
 (The script is at `<this skill's directory>/../../../scripts/assertion.py`; use that absolute path
 if you are running from somewhere else.) Show the user the output exactly as written. Don't add

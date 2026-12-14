@@ -46,6 +46,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _creds  # noqa: E402
+import _repo  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STUDIO_DEVICE_URL = (os.environ.get("ASSERTION_STUDIO_DEVICE_URL") or "https://studio.assertion-ai.com/device").rstrip("/")
@@ -671,6 +672,8 @@ def cmd_space(a) -> int:
     default_id = personal if default == "personal" else default
     sid = _usable_sid(a.session)
     name = " ".join(a.name or []).strip()
+    if a.map_repo is not None or a.unmap_repo or a.show_repo:
+        return _repo_mapping(a, spaces, personal, default_id)
     if not name:
         return _list_spaces(a, sid, spaces, personal, default_id)
     return _switch_space(a, sid, name, spaces, personal)
@@ -740,6 +743,75 @@ def _switch_space(a, sid, name, spaces, personal) -> int:
     print("Other sessions, and sessions you start later, are unaffected.")
     if target != personal:
         print(f"From then on, what you work on in this session is visible to its members. Undo: {cmd} personal")
+    return 0
+
+
+def _find_space(name: str, spaces: list, personal: str):
+    """(workspace, label) for a space the user named (id or display name; 'personal'/'home' is
+    their own), or None."""
+    want = (name or "").strip().lower()
+    if want in ("personal", "home", personal.lower()):
+        return personal, "your personal space"
+    for s in spaces:
+        if want in (s["workspace"].lower(), (s.get("name") or "").lower()):
+            return s["workspace"], f'the team space "{s.get("name") or s["workspace"]}"'
+    return None
+
+
+def _binding(method: str, body=None, query: dict | None = None):
+    """The account's repo -> space mappings (/me/project-binding on the memory host; api key)."""
+    url = f"{_creds.server_url()}/me/project-binding"
+    if query:
+        url += "?" + urllib.parse.urlencode(query)
+    return _http(method, url, body, {"x-api-key": _creds.api_key()})
+
+
+def _repo_mapping(a, spaces, personal, default_id) -> int:
+    """space --map-repo NAME | --unmap-repo | --show-repo: which space NEW chats started in this
+    repository begin in. The repository is the one the hooks report (_repo), so a subfolder or a
+    linked worktree of it is the same repository."""
+    cmd = _space_cmd(a.client)
+    rid = _repo.repo_id(a.repo_dir or os.getcwd())
+    default_label = _space_label(default_id, spaces, personal)
+    if not rid:
+        print("This folder is not inside a git repository, so there is no repository to map. "
+              f"New chats here use your default space ({default_label}).")
+        return 1
+    if a.show_repo:
+        status, d = _binding("GET", query={"repo": rid})
+        if status != 200 or not isinstance(d, dict):
+            print(f"Could not read the mapping for {rid} ({status or d}). Try again in a minute.")
+            return 1
+        ws = d.get("workspace")
+        if ws:
+            print(f"Repository {rid} is mapped to {_space_label(ws, spaces, personal)}.")
+            print("New chats started in it (from any subfolder or worktree) begin in that space.")
+        else:
+            print(f"Repository {rid} is not mapped. New chats in it use your default space ({default_label}).")
+        print(f"Map it: {cmd} --map-repo <space>. Remove the mapping: {cmd} --unmap-repo.")
+        return 0
+    if a.unmap_repo:
+        status, d = _binding("POST", {"repo": rid, "workspace": None})
+        if status != 200:
+            print(f"Could not remove the mapping for {rid} ({(d or {}).get('error') if isinstance(d, dict) else d or status}). Nothing changed.")
+            return 1
+        print(f"Repository {rid} is no longer mapped. New chats in it use your default space ({default_label}).")
+        print("Chats already open keep the space they started in.")
+        return 0
+    found = _find_space(a.map_repo, spaces, personal)
+    if not found:
+        names = ", ".join(["personal"] + [s["workspace"] for s in spaces])
+        print(f'No space called "{a.map_repo}". Yours: {names}. Nothing changed.')
+        return 1
+    target, label = found
+    status, d = _binding("POST", {"repo": rid, "workspace": target})
+    if status != 200 or not isinstance(d, dict) or not d.get("ok"):
+        err = d.get("error") if isinstance(d, dict) else None
+        print(f"Could not map {rid}: {err or status or d}. Nothing changed.")
+        return 1
+    print(f"Mapped repository {rid} to {label}.")
+    print("New chats you start in this repository, from any subfolder or worktree, begin in that space.")
+    print(f"This chat stays where it is; to move it now: {cmd} {a.map_repo}. Undo: {cmd} --unmap-repo.")
     return 0
 
 
@@ -913,6 +985,12 @@ def main(argv=None) -> int:
             p.add_argument("rest", nargs="*")
         if name == "space":
             p.add_argument("--session", default="")
+            g = p.add_mutually_exclusive_group()
+            g.add_argument("--map-repo", metavar="SPACE", default=None,
+                           help="new chats started in this repository begin in SPACE")
+            g.add_argument("--unmap-repo", action="store_true", help="remove this repository's mapping")
+            g.add_argument("--show-repo", action="store_true", help="show this repository's mapping")
+            p.add_argument("--repo-dir", default="", help="the repository's directory (default: the current one)")
             p.add_argument("name", nargs="*")
     w = sub.add_parser("_login-worker")
     w.add_argument("--mode", choices=("browser", "code"), required=True)

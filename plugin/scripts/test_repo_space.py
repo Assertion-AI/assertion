@@ -1,0 +1,205 @@
+"""Repo -> space mapping, offline: the repository id in real temp git repos, what the hooks send, and
+`assertion.py space --map-repo/--unmap-repo/--show-repo` against a fake backend on 127.0.0.1.
+Run: python3 plugin/scripts/test_repo_space.py"""
+import json, os, secrets, shutil, subprocess, sys, tempfile, threading, urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import _repo  # noqa: E402
+
+fails = 0
+def check(name, cond, detail=""):
+    global fails
+    fails += not cond
+    print(("PASS " if cond else "FAIL ") + name + ("" if cond or not detail else f"  [{detail}]"))
+
+# ---- 1. normalizing remote URLs ---------------------------------------------------------------
+for url, want in [
+    ("git@github.com:Acme/app.git", "Acme/app"),
+    ("git@github.com:Acme/app", "Acme/app"),
+    ("https://github.com/Acme/app.git", "Acme/app"),
+    ("https://github.com/Acme/app/", "Acme/app"),
+    ("https://user:tok@github.com/Acme/app.git", "Acme/app"),
+    ("ssh://git@git.example.com:7999/acme/app.git", "acme/app"),
+    ("ssh://git@git.example.com/acme/app.git", "acme/app"),
+    ("https://git.example.com:8443/acme/app.git", "acme/app"),
+    ("https://gitlab.com/group/sub/app.git", "sub/app"),
+    ("file:///srv/git/acme/app.git", "acme/app"),
+    ("/srv/git/acme/app.git", "acme/app"),
+    ("", ""),
+]:
+    got = _repo.normalize_remote(url)
+    check(f"normalize {url!r} -> {want!r}", got == want, got)
+
+# ---- 2. repo id in real repositories ----------------------------------------------------------
+T = os.path.realpath(tempfile.mkdtemp())
+def git(cwd, *a):
+    subprocess.run(["git", "-C", cwd, *a], check=True, capture_output=True,
+                   env={**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+                        "GIT_COMMITTER_EMAIL": "t@t"})
+def repo(name, *remotes):
+    d = os.path.join(T, name); os.makedirs(d); git(d, "init", "-q"); git(d, "commit", "-q", "--allow-empty", "-m", "i")
+    for rname, url in remotes:
+        git(d, "remote", "add", rname, url)
+    return d
+
+app = repo("app", ("origin", "git@github.com:Acme/app.git"))
+os.makedirs(os.path.join(app, "src", "deep"))
+git(app, "worktree", "add", "-q", os.path.join(T, "app-feature"), "-b", "feature")
+os.makedirs(os.path.join(T, "app-feature", "pkg", "sub"))
+local = repo("localonly")
+git(local, "worktree", "add", "-q", os.path.join(T, "localonly-wt"), "-b", "x")
+os.makedirs(os.path.join(T, "localonly-wt", "sub"))
+ghe = repo("ghe-checkout", ("origin", "ssh://git@git.example.com:7999/acme/app.git"))
+one = repo("one-remote", ("upstream", "https://github.com/Acme/app.git"))
+two = repo("two-remotes", ("upstream", "https://github.com/Acme/app.git"), ("fork", "git@github.com:me/app.git"))
+renamed = repo("my-copy", ("origin", "https://github.com/Acme/app"))
+outside = os.path.join(T, "outside"); os.makedirs(outside)
+
+for label, cwd, want in [
+    ("repo root", app, "Acme/app"),
+    ("subdirectory", os.path.join(app, "src", "deep"), "Acme/app"),
+    ("linked worktree (with remote)", os.path.join(T, "app-feature"), "Acme/app"),
+    ("subdirectory of a linked worktree", os.path.join(T, "app-feature", "pkg", "sub"), "Acme/app"),
+    ("no remote: main checkout name", local, "localonly"),
+    ("no remote: linked worktree reads as the main checkout", os.path.join(T, "localonly-wt"), "localonly"),
+    ("no remote: worktree subdirectory", os.path.join(T, "localonly-wt", "sub"), "localonly"),
+    ("ssh:// with a port", ghe, "acme/app"),
+    ("no origin, exactly one remote", one, "Acme/app"),
+    ("no origin, two remotes: main checkout name", two, "two-remotes"),
+    ("clone in a differently named folder", renamed, "Acme/app"),
+    ("outside any repository", outside, ""),
+    ("a directory that doesn't exist", os.path.join(T, "nope"), ""),
+]:
+    got = _repo.repo_id(cwd)
+    check(f"repo id: {label} -> {want!r}", got == want, got)
+with open(os.path.join(T, "app-feature", ".git")) as f:
+    check("fixture: the linked worktree's .git is a file", f.read().startswith("gitdir:"))
+
+# ---- 3. fake backend -------------------------------------------------------------------------
+KEY = "sk-test-" + secrets.token_hex(8)
+CALLS = []                         # (method, path, query, body, headers)
+BIND = {}                          # repo -> workspace
+SPACES = {"default_for_new_sessions": "personal", "personal": "home_u1",
+          "spaces": [{"workspace": "home_u1", "name": "home_u1", "member_count": 1, "is_owner": True},
+                     {"workspace": "team-alpha", "name": "Team Alpha", "member_count": 3, "is_owner": False}]}
+class Fake(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def _send(self, code, obj):
+        b = (json.dumps(obj) if not isinstance(obj, str) else obj).encode()
+        self.send_response(code); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    def _handle(self, method):
+        u = urllib.parse.urlparse(self.path); q = dict(urllib.parse.parse_qsl(u.query))
+        n = int(self.headers.get("content-length") or 0)
+        body = json.loads(self.rfile.read(n) or b"{}") if n else None
+        CALLS.append((method, u.path, q, body, {k.lower(): v for k, v in self.headers.items()}))
+        if self.headers.get("x-api-key") != KEY: return self._send(401, {"error": "no key"})
+        if u.path == "/memory/spaces": return self._send(200, SPACES)
+        if u.path == "/me/project-binding":
+            if method == "GET": return self._send(200, {"project": q.get("repo"), "workspace": BIND.get(q.get("repo"))})
+            ws = body.get("workspace")
+            if ws and ws not in ("home_u1", "team-alpha"): return self._send(400, {"error": "You're not a member of that space."})
+            if ws: BIND[body["repo"]] = ws
+            else: BIND.pop(body["repo"], None)
+            return self._send(200, {"ok": True, "project": body["repo"], "workspace": ws})
+        if u.path == "/memory/working-set/delta": return self._send(200, {"changed": [], "n_turns_processed": 1})
+        if u.path == "/memory/search": return self._send(200, {"results": []})
+        if u.path == "/memory/working-set": return self._send(200, "## memory")
+        if u.path == "/memory/recap": return self._send(200, "recap")
+        if u.path == "/memory/update": return self._send(200, {"ok": True})
+        self._send(404, {})
+    def do_GET(self): self._handle("GET")
+    def do_POST(self): self._handle("POST")
+srv = ThreadingHTTPServer(("127.0.0.1", 0), Fake); threading.Thread(target=srv.serve_forever, daemon=True).start()
+BASE = f"http://127.0.0.1:{srv.server_address[1]}"
+HOME = tempfile.mkdtemp(); os.makedirs(os.path.join(HOME, "tmp"))
+def env(**extra):
+    e = {k: v for k, v in os.environ.items() if not k.startswith(("ASSERTION_", "CONTEXT_TREE_", "CLAUDE_"))}
+    e.update(HOME=HOME, ASSERTION_SERVER_URL=BASE, ASSERTION_API_KEY=KEY, TMPDIR=os.path.join(HOME, "tmp"))
+    e.update(extra); return e
+def script(name, payload=None, args=(), cwd=None):
+    p = subprocess.run([sys.executable, os.path.join(HERE, name), *args], input=json.dumps(payload) if payload is not None else "",
+                       env=env(), capture_output=True, text=True, timeout=60, cwd=cwd or HOME)
+    return p.returncode, p.stdout, p.stderr
+def calls(path): return [c for c in CALLS if c[1] == path]
+
+SID = "0b7c2f4e-1111-4222-8333-944455556666"
+# ---- 4. SessionStart names the session and the repo on its first read -----------------------
+CALLS.clear()
+rc, out, err = script("sessionstart_inject.py", {"session_id": SID, "cwd": os.path.join(T, "app-feature", "pkg"),
+                                                  "source": "startup", "hook_event_name": "SessionStart"})
+ws, rc_ = calls("/memory/working-set"), calls("/memory/recap")
+check("SessionStart: /working-set names the session", ws and ws[0][2].get("session_id") == SID, CALLS)
+check("SessionStart: /working-set names the repo (from the payload cwd, a worktree subfolder)", ws and ws[0][2].get("repo") == "Acme/app", CALLS)
+check("SessionStart: /recap names the same session and repo", rc_ and rc_[0][2] == {"session_id": SID, "repo": "Acme/app"}, rc_)
+check("SessionStart: the working set is read before the recap", CALLS.index(ws[0]) < CALLS.index(rc_[0]))
+check("SessionStart: never sends the X-Assertion-Repo header", all("x-assertion-repo" not in c[4] for c in CALLS))
+check("SessionStart: still injects the working set", json.loads(out)["hookSpecificOutput"]["additionalContext"].count("## memory") == 1, out)
+CALLS.clear()
+script("sessionstart_inject.py", {"session_id": "default", "cwd": outside, "source": "startup"})
+check("SessionStart: no real session id, no repo -> no params (exactly as before)", calls("/memory/working-set")[0][2] == {}, CALLS)
+CALLS.clear()
+script("sessionstart_inject.py", {"session_id": SID, "cwd": outside, "source": "startup"})
+check("SessionStart outside a repo: session only", calls("/memory/working-set")[0][2] == {"session_id": SID}, CALLS)
+CALLS.clear()
+script("sessionstart_inject.py", {"session_id": SID, "cwd": app, "source": "compact"})
+check("SessionStart compact: the working-set read still names the session (follows the pin)",
+      calls("/memory/working-set")[0][2].get("session_id") == SID and not calls("/memory/recap"), CALLS)
+CALLS.clear()
+rc, out, err = script("sessionstart_inject.py", {"conversation_id": "conv-12345678", "cursor_version": "1.7",
+                                                  "workspace_roots": [app], "hook_event_name": "sessionStart"})
+check("Cursor sessionStart: names its conversation and repo (workspace root)",
+      calls("/memory/working-set")[0][2] == {"session_id": "conv-12345678", "repo": "Acme/app"}, CALLS)
+check("Cursor sessionStart: output shape unchanged", "additional_context" in json.loads(out), out)
+
+# ---- 5. per-prompt reads and capture carry the same session and repo -------------------------
+SID = "1c8d3a5f-2222-4333-8444-a55566667777"     # a session SessionStart never saw (plugin turned on mid-session)
+CALLS.clear()
+rc, out, err = script("userpromptsubmit_delta.py", {"session_id": SID, "cwd": os.path.join(app, "src", "deep"),
+                                                     "prompt": "how does login work", "hook_event_name": "UserPromptSubmit"})
+d, s = calls("/memory/working-set/delta"), calls("/memory/search")
+check("prompt: delta names session + repo", d and d[0][2].get("session_id") == SID and d[0][2].get("repo") == "Acme/app", CALLS)
+check("prompt: search names session + repo", s and s[0][2].get("session_id") == SID and s[0][2].get("repo") == "Acme/app", CALLS)
+check("prompt: first-prompt working-set fallback (no SessionStart ran) names session + repo",
+      calls("/memory/working-set") and calls("/memory/working-set")[0][2] == {"session_id": SID, "repo": "Acme/app"}, CALLS)
+check("prompt: never sends the X-Assertion-Repo header", all("x-assertion-repo" not in c[4] for c in CALLS))
+CALLS.clear()
+rc, out, err = script("hook_on_stop.py", {"session_id": SID, "cwd": os.path.join(T, "app-feature"),
+                                          "last_assistant_message": "done", "hook_event_name": "Stop"})
+u = calls("/memory/update")
+check("Stop: capture names the same session and repo id", u and u[0][3].get("session_id") == SID and u[0][3].get("repo") == "Acme/app", CALLS)
+
+# ---- 6. space --map-repo / --show-repo / --unmap-repo ----------------------------------------
+def space(*args, cwd=None):
+    return script("assertion.py", None, ("space", "--client", "claude-code", *args), cwd=cwd)
+CALLS.clear()
+rc, out, err = space("--show-repo", cwd=os.path.join(app, "src"))
+check("show-repo: unmapped, says the default", rc == 0 and "Repository Acme/app is not mapped" in out and "your default space (personal)" in out, out + err)
+rc, out, err = space("--map-repo", "Team Alpha", cwd=os.path.join(T, "app-feature"))
+post = [c for c in calls("/me/project-binding") if c[0] == "POST"]
+check("map-repo: posts the repo id and the space id", post and post[-1][3] == {"repo": "Acme/app", "workspace": "team-alpha"}, post)
+check("map-repo: uses the api key, not the workspace header", post and post[-1][4].get("x-api-key") == KEY)
+check("map-repo: says which repo, which space, and that it applies to NEW chats",
+      rc == 0 and "Mapped repository Acme/app to the team space \"Team Alpha\"" in out and "New chats you start in this repository" in out
+      and "This chat stays where it is" in out, out + err)
+rc, out, err = space("--show-repo", "--repo-dir", app)
+check("show-repo (--repo-dir, from elsewhere): mapped", rc == 0 and "is mapped to Team Alpha (team space, 3 members)" in out, out + err)
+rc, out, err = space("--map-repo", "nope", cwd=app)
+check("map-repo: unknown space -> nothing changed", rc == 1 and "No space called \"nope\"" in out and BIND == {"Acme/app": "team-alpha"}, out)
+rc, out, err = space("--map-repo", "personal", cwd=app)
+check("map-repo personal: maps to the user's own space", rc == 0 and BIND == {"Acme/app": "home_u1"} and "your personal space" in out, out)
+rc, out, err = space("--unmap-repo", cwd=app)
+check("unmap-repo: sends workspace null and says the default applies", rc == 0 and BIND == {}
+      and [c for c in calls("/me/project-binding") if c[0] == "POST"][-1][3] == {"repo": "Acme/app", "workspace": None}
+      and "no longer mapped" in out, out)
+rc, out, err = space("--map-repo", "team-alpha", cwd=outside)
+check("map-repo outside a repository: refuses, nothing sent", rc == 1 and "not inside a git repository" in out
+      and BIND == {}, out)
+rc, out, err = space("--map-repo", "x", "--unmap-repo", cwd=app)
+check("map-repo and unmap-repo together: refused by the parser", rc != 0)
+
+shutil.rmtree(T, ignore_errors=True); shutil.rmtree(HOME, ignore_errors=True)
+print("ALL PASS" if not fails else f"{fails} FAILED")
+sys.exit(1 if fails else 0)

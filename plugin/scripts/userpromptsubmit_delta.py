@@ -28,6 +28,7 @@ import urllib.parse
 import urllib.request
 
 import _creds
+import _repo
 
 _BASE = _creds.server_url()
 _KEY = _creds.api_key()
@@ -107,10 +108,14 @@ def _get_json(path_qs: str, timeout: int = 8):
     return json.loads(_get(path_qs, timeout))
 
 
+_SESSION_Q: dict = {}   # session_id / repo for this prompt's reads, set in main()
+
+
 def _expand(node_id: str):
-    """Children of a node (the next layer down), active only."""
+    """Children of a node (the next layer down), active only. Names the session like every other
+    read, so it reads the session's pinned space on a server that honors it."""
     try:
-        d = _get_json("/expand?" + urllib.parse.urlencode({"node_id": node_id}))
+        d = _get_json("/expand?" + urllib.parse.urlencode({"node_id": node_id, **_SESSION_Q}))
         return d.get("children") or []
     except Exception:
         return []
@@ -203,12 +208,12 @@ def main() -> int:
         if session_id and session_id != "default" and len(session_id) >= 8:
             _extra["session_id"] = session_id
         try:
-            import hook_on_stop as _hos
-            _repo = _hos._detect_repo(payload.get("cwd") or project_dir or "")
-            if _repo:
-                _extra["repo"] = _repo
+            _rid = _repo.repo_id(payload.get("cwd") or project_dir or None)
+            if _rid:
+                _extra["repo"] = _rid
         except Exception:
             pass
+        _SESSION_Q.update(_extra)
         qs = urllib.parse.urlencode({"since_turn": last if last is not None else 0, "levels": "all", **_extra})
         # Fork-join: /working-set/delta (cross-session deltas + focus) and /search (prompt-driven
         # recall) share no inputs or outputs, so fire both concurrently — the per-prompt hook then
@@ -219,7 +224,8 @@ def main() -> int:
         # session that predates this version never gets a mid-session re-injection.
         need_ws = fallback and last is None and not state.get("ws_injected")
         _pool = concurrent.futures.ThreadPoolExecutor(max_workers=3)
-        _ws_fut = _pool.submit(_get, "/working-set") if need_ws else None
+        _ws_fut = (_pool.submit(_get, "/working-set" + (("?" + urllib.parse.urlencode(_extra)) if _extra else ""))
+                   if need_ws else None)
         _search_fut = (_pool.submit(_get_json, "/search?" + urllib.parse.urlencode(
                            {"q": _recall_query(prompt, transcript_path), **_extra}))
                        if prompt.strip() else None)
