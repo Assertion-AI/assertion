@@ -758,6 +758,9 @@ def _find_space(name: str, spaces: list, personal: str):
     return None
 
 
+MAP_SOURCE = "plugin_map"   # the binding source the server lets start sessions (only --map-repo sends it)
+
+
 def _binding(method: str, body=None, query: dict | None = None):
     """The account's repo -> space mappings (/me/project-binding on the memory host; api key)."""
     url = f"{_creds.server_url()}/me/project-binding"
@@ -783,11 +786,17 @@ def _repo_mapping(a, spaces, personal, default_id) -> int:
             print(f"Could not read the mapping for {rid} ({status or d}). Try again in a minute.")
             return 1
         ws = d.get("workspace")
-        if ws:
+        # Only a mapping made here starts new chats; a server that predates `starts_sessions`
+        # can't say, so a mapping there reads as set.
+        starts = d.get("starts_sessions", bool(ws))
+        if ws and starts:
             print(f"Repository {rid} is mapped to {_space_label(ws, spaces, personal)}.")
             print("New chats started in it (from any subfolder or worktree) begin in that space.")
         else:
             print(f"Repository {rid} is not mapped. New chats in it use your default space ({default_label}).")
+            if ws:
+                print("(It also has a shared-project link, from when its memory was shared; that link "
+                      "doesn't change where new chats start.)")
         print(f"Map it: {cmd} --map-repo <space>. Remove the mapping: {cmd} --unmap-repo.")
         return 0
     if a.unmap_repo:
@@ -804,12 +813,17 @@ def _repo_mapping(a, spaces, personal, default_id) -> int:
         print(f'No space called "{a.map_repo}". Yours: {names}. Nothing changed.')
         return 1
     target, label = found
-    status, d = _binding("POST", {"repo": rid, "workspace": target})
+    status, d = _binding("POST", {"repo": rid, "workspace": target, "source": MAP_SOURCE})
     if status != 200 or not isinstance(d, dict) or not d.get("ok"):
         err = d.get("error") if isinstance(d, dict) else None
         print(f"Could not map {rid}: {err or status or d}. Nothing changed.")
         return 1
     print(f"Mapped repository {rid} to {label}.")
+    if d.get("source") != MAP_SOURCE:
+        print("The memory server doesn't start chats from a mapping yet, so for now new chats still use "
+              f"your default space ({default_label}); this mapping takes effect once it does.")
+        print(f"Undo: {cmd} --unmap-repo.")
+        return 0
     print("New chats you start in this repository, from any subfolder or worktree, begin in that space.")
     print(f"This chat stays where it is; to move it now: {cmd} {a.map_repo}. Undo: {cmd} --unmap-repo.")
     return 0

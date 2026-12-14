@@ -81,7 +81,8 @@ with open(os.path.join(T, "app-feature", ".git")) as f:
 KEY = "sk-test-" + secrets.token_hex(8)
 CALLS = []                         # (method, path, query, body, headers)
 BIND = {}                          # repo -> workspace
-EFF = [None]                       # the effective_space the fake delta reports
+EFF = [None]
+OLD_SERVER = [False]               # a memory server that predates binding sources                       # the effective_space the fake delta reports
 SPACES = {"default_for_new_sessions": "personal", "personal": "home_u1",
           "spaces": [{"workspace": "home_u1", "name": "home_u1", "member_count": 1, "is_owner": True},
                      {"workspace": "team-alpha", "name": "Team Alpha", "member_count": 3, "is_owner": False}]}
@@ -99,12 +100,19 @@ class Fake(BaseHTTPRequestHandler):
         if self.headers.get("x-api-key") != KEY: return self._send(401, {"error": "no key"})
         if u.path == "/memory/spaces": return self._send(200, SPACES)
         if u.path == "/me/project-binding":
-            if method == "GET": return self._send(200, {"project": q.get("repo"), "workspace": BIND.get(q.get("repo"))})
+            if method == "GET":
+                ws, src = BIND.get(q.get("repo"), (None, None))
+                out = {"project": q.get("repo"), "workspace": ws}
+                if not OLD_SERVER[0]: out.update(source=src, starts_sessions=bool(ws) and src == "plugin_map")
+                return self._send(200, out)
             ws = body.get("workspace")
             if ws and ws not in ("home_u1", "team-alpha"): return self._send(400, {"error": "You're not a member of that space."})
-            if ws: BIND[body["repo"]] = ws
+            src = body.get("source") if body.get("source") == "plugin_map" else None
+            if ws: BIND[body["repo"]] = (ws, src)
             else: BIND.pop(body["repo"], None)
-            return self._send(200, {"ok": True, "project": body["repo"], "workspace": ws})
+            out = {"ok": True, "project": body["repo"], "workspace": ws}
+            if not OLD_SERVER[0]: out["source"] = src
+            return self._send(200, out)
         if u.path == "/memory/working-set/delta":
             return self._send(200, {"changed": [], "n_turns_processed": 1, **({"effective_space": EFF[0]} if EFF[0] else {})})
         if u.path == "/memory/search": return self._send(200, {"results": []})
@@ -192,7 +200,7 @@ rc, out, err = space("--show-repo", cwd=os.path.join(app, "src"))
 check("show-repo: unmapped, says the default", rc == 0 and "Repository Acme/app is not mapped" in out and "your default space (personal)" in out, out + err)
 rc, out, err = space("--map-repo", "Team Alpha", cwd=os.path.join(T, "app-feature"))
 post = [c for c in calls("/me/project-binding") if c[0] == "POST"]
-check("map-repo: posts the repo id and the space id", post and post[-1][3] == {"repo": "Acme/app", "workspace": "team-alpha"}, post)
+check("map-repo: posts the repo id and the space id", post and post[-1][3] == {"repo": "Acme/app", "workspace": "team-alpha", "source": "plugin_map"}, post)
 check("map-repo: uses the api key, not the workspace header", post and post[-1][4].get("x-api-key") == KEY)
 check("map-repo: says which repo, which space, and that it applies to NEW chats",
       rc == 0 and "Mapped repository Acme/app to the team space \"Team Alpha\"" in out and "New chats you start in this repository" in out
@@ -200,9 +208,9 @@ check("map-repo: says which repo, which space, and that it applies to NEW chats"
 rc, out, err = space("--show-repo", "--repo-dir", app)
 check("show-repo (--repo-dir, from elsewhere): mapped", rc == 0 and "is mapped to Team Alpha (team space, 3 members)" in out, out + err)
 rc, out, err = space("--map-repo", "nope", cwd=app)
-check("map-repo: unknown space -> nothing changed", rc == 1 and "No space called \"nope\"" in out and BIND == {"Acme/app": "team-alpha"}, out)
+check("map-repo: unknown space -> nothing changed", rc == 1 and "No space called \"nope\"" in out and BIND == {"Acme/app": ("team-alpha", "plugin_map")}, out)
 rc, out, err = space("--map-repo", "personal", cwd=app)
-check("map-repo personal: maps to the user's own space", rc == 0 and BIND == {"Acme/app": "home_u1"} and "your personal space" in out, out)
+check("map-repo personal: maps to the user's own space", rc == 0 and BIND == {"Acme/app": ("home_u1", "plugin_map")} and "your personal space" in out, out)
 rc, out, err = space("--unmap-repo", cwd=app)
 check("unmap-repo: sends workspace null and says the default applies", rc == 0 and BIND == {}
       and [c for c in calls("/me/project-binding") if c[0] == "POST"][-1][3] == {"repo": "Acme/app", "workspace": None}
@@ -210,6 +218,20 @@ check("unmap-repo: sends workspace null and says the default applies", rc == 0 a
 rc, out, err = space("--map-repo", "team-alpha", cwd=outside)
 check("map-repo outside a repository: refuses, nothing sent", rc == 1 and "not inside a git repository" in out
       and BIND == {}, out)
+# a binding share_project wrote (no source) is not a mapping for new chats
+BIND["Acme/app"] = ("project_1a2b3c4d_shared", None)
+rc, out, err = space("--show-repo", cwd=app)
+check("show-repo with a share_project binding: not mapped, default applies, the link is explained",
+      rc == 0 and "Repository Acme/app is not mapped" in out and "your default space (personal)" in out
+      and "shared-project link" in out and "project_1a2b3c4d_shared" not in out, out + err)
+BIND.clear()
+# a memory server that predates binding sources: the mapping is saved but can't start chats yet
+OLD_SERVER[0] = True
+rc, out, err = space("--map-repo", "Team Alpha", cwd=app)
+check("map-repo on an older server: saved, but says new chats still use the default",
+      rc == 0 and "Mapped repository Acme/app" in out and "doesn't start chats from a mapping yet" in out
+      and "New chats you start in this repository" not in out, out + err)
+OLD_SERVER[0] = False; BIND.clear()
 rc, out, err = space("--map-repo", "x", "--unmap-repo", cwd=app)
 check("map-repo and unmap-repo together: refused by the parser", rc != 0)
 

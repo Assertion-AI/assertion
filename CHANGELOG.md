@@ -10,7 +10,9 @@ becomes a GitHub release when it reaches `main`.
   repository). New sessions started in that repository, from any subfolder or linked worktree,
   begin in that space; repositories you haven't mapped, and folders outside a repository, keep your
   default. `--show-repo` shows the mapping and `--unmap-repo` removes it. A mapping doesn't move a
-  session that is already open (naming a space still does). Needs the matching memory server.
+  session that is already open (naming a space still does). Only a mapping made this way starts
+  chats; a repository whose memory was shared elsewhere keeps your default. Needs the matching
+  memory server; on an older one the mapping is saved and the command says it isn't used yet.
 - The session-start hook now names the session and its repository on its first memory read, so a
   session is pinned to its space before anything is injected, and the working set it starts with
   comes from the same space as every later read and capture. The lens refresh (`/expand`) names the
