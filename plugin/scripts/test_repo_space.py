@@ -81,6 +81,7 @@ with open(os.path.join(T, "app-feature", ".git")) as f:
 KEY = "sk-test-" + secrets.token_hex(8)
 CALLS = []                         # (method, path, query, body, headers)
 BIND = {}                          # repo -> workspace
+EFF = [None]                       # the effective_space the fake delta reports
 SPACES = {"default_for_new_sessions": "personal", "personal": "home_u1",
           "spaces": [{"workspace": "home_u1", "name": "home_u1", "member_count": 1, "is_owner": True},
                      {"workspace": "team-alpha", "name": "Team Alpha", "member_count": 3, "is_owner": False}]}
@@ -104,7 +105,8 @@ class Fake(BaseHTTPRequestHandler):
             if ws: BIND[body["repo"]] = ws
             else: BIND.pop(body["repo"], None)
             return self._send(200, {"ok": True, "project": body["repo"], "workspace": ws})
-        if u.path == "/memory/working-set/delta": return self._send(200, {"changed": [], "n_turns_processed": 1})
+        if u.path == "/memory/working-set/delta":
+            return self._send(200, {"changed": [], "n_turns_processed": 1, **({"effective_space": EFF[0]} if EFF[0] else {})})
         if u.path == "/memory/search": return self._send(200, {"results": []})
         if u.path == "/memory/working-set": return self._send(200, "## memory")
         if u.path == "/memory/recap": return self._send(200, "recap")
@@ -170,6 +172,17 @@ rc, out, err = script("hook_on_stop.py", {"session_id": SID, "cwd": os.path.join
                                           "last_assistant_message": "done", "hook_event_name": "Stop"})
 u = calls("/memory/update")
 check("Stop: capture names the same session and repo id", u and u[0][3].get("session_id") == SID and u[0][3].get("repo") == "Acme/app", CALLS)
+
+# ---- 5b. the per-turn space line hands the memory tools the exact space id -------------------
+def space_ctx(eff, sid):
+    EFF[0] = eff
+    rc, out, err = script("userpromptsubmit_delta.py", {"session_id": sid, "cwd": app, "prompt": "hi"})
+    EFF[0] = None
+    return json.loads(out)["hookSpecificOutput"]["additionalContext"] if out.strip() else ""
+ctx = space_ctx({"workspace": "team-alpha", "personal": False, "name": "Team Alpha", "member_count": 3}, "2d9e4b6a-3333-4444-8555-b66677778888")
+check("space line: team space names its id for the memory tools", 'team space "Team Alpha"' in ctx and 'pass workspace="team-alpha"' in ctx, ctx)
+ctx = space_ctx({"workspace": "home_u1", "personal": True, "name": "home_u1", "member_count": 1}, "3e0f5c7b-4444-4555-8666-c77788889999")
+check("space line: personal names 'personal' for the memory tools", "your personal tree" in ctx and 'pass workspace="personal"' in ctx, ctx)
 
 # ---- 6. space --map-repo / --show-repo / --unmap-repo ----------------------------------------
 def space(*args, cwd=None):

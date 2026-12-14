@@ -383,17 +383,23 @@ def main() -> int:
                 space_line = ("Memory for this session: team space \"" + str(eff.get("name") or eff_ws)
                               + "\" (" + str(_n) + " member" + ("s" if _n != 1 else "")
                               + " can see what's captured).")
+            # The memory tools (MCP) can't name their session, so they read the account default
+            # unless told otherwise: hand the model the exact id to pass (a display name isn't
+            # accepted, and "your default" may not be this session's space).
+            _tool_ws = "personal" if eff.get("personal") else eff_ws
+            tools_line = f'When you call the memory tools, pass workspace="{_tool_ws}".'
             changed = last_space is not None and eff_ws != last_space
             first_team = last_space is None and not eff.get("personal")
             if changed or first_team or (restate and not eff.get("personal")):
                 sections.insert(0,
                     "<assertion_space>\n" + space_line +
                     ("\nThis CHANGED from earlier in the session." if changed else "") +
+                    "\n" + tools_line +
                     "\nBriefly state this at the start of your reply so the user knows where "
                     "this session's memory goes.\n</assertion_space>")
             elif not is_cursor:
                 sections.append("<assertion_space>\n" + space_line +
-                                "\n(For your awareness — no need to mention unless asked.)\n"
+                                "\n(For your awareness — no need to mention unless asked.)\n" + tools_line + "\n"
                                 "</assertion_space>")
             last_space = eff_ws
             restate = False

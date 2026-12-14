@@ -15,6 +15,9 @@ becomes a GitHub release when it reaches `main`.
   session is pinned to its space before anything is injected, and the working set it starts with
   comes from the same space as every later read and capture. The lens refresh (`/expand`) names the
   session too.
+- The every-turn space note now gives the exact space id to pass to the memory tools
+  (`workspace="<id>"`, or `"personal"`). Those tools can't name their session, so without it they
+  read your account default, which can differ from the session's space.
 - One repository id everywhere: the `origin` remote as `owner/name` (any URL form, including
   `ssh://` with a port), else the only remote, else the main checkout's folder name, so a linked
   worktree reads the same as its checkout. Capture provenance uses the same id.
