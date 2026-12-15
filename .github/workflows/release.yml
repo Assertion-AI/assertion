@@ -52,6 +52,7 @@ jobs:
         run: |
           python3 plugin/scripts/test_install_source.py
           python3 plugin/scripts/test_native_commands.py
+          python3 plugin/scripts/test_repo_space.py
 
   release:
     needs: check

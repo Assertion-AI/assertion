@@ -3,6 +3,33 @@
 Notable changes to the Assertion plugin for Claude Code, Cursor and Codex. Each version here
 becomes a GitHub release when it reaches `main`.
 
+## [0.3.10] — 2026-12-14
+
+- Map a repository to a memory space: `/assertion:space --map-repo <space>` (Cursor:
+  `/assertion-space --map-repo <space>`; Codex: ask the `assertion-space` skill to map this
+  repository). New sessions started in that repository, from any subfolder or linked worktree,
+  begin in that space; repositories you haven't mapped, and folders outside a repository, keep your
+  default. `--show-repo` shows the mapping and `--unmap-repo` removes it. A mapping doesn't move a
+  session that is already open (naming a space still does). Only a mapping made this way starts
+  chats; a repository whose memory was shared elsewhere keeps your default. Needs the matching
+  memory server; on an older one the mapping is saved and the command says it isn't used yet.
+  `--show-repo` says when a mapping can't be used (you're no longer a member of its space, or the
+  server isn't updated yet). `--unmap-repo` removes only a mapping made with `--map-repo`; another
+  link on the repository is left alone. Space names of several words work with or without quotes.
+- In Codex, the space command's hints are now requests in words (ask Codex to "map this repo to
+  <space>", ask Codex to switch to "<space>") instead of command flags, and the
+  `assertion-space` skill says how to turn those requests into the command.
+- The session-start hook now names the session and its repository on its first memory read, so a
+  session is pinned to its space before anything is injected, and the working set it starts with
+  comes from the same space as every later read and capture. The lens refresh (`/expand`) names the
+  session too.
+- The every-turn space note now gives the exact space id to pass to the memory tools
+  (`workspace="<id>"`, or `"personal"`). Those tools can't name their session, so without it they
+  read your account default, which can differ from the session's space.
+- One repository id everywhere: the `origin` remote as `owner/name` (any URL form, including
+  `ssh://` with a port), else the only remote, else the main checkout's folder name, so a linked
+  worktree reads the same as its checkout (a bare repository `app.git` with worktrees reads `app`). Capture provenance uses the same id.
+
 ## [0.3.9] — 2026-09-27
 
 - Sign out with `/assertion:logout` (Cursor: `/assertion-logout`; Codex: the `assertion-logout`

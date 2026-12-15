@@ -22,6 +22,7 @@ import urllib.parse
 import urllib.request
 
 import _creds
+import _repo
 
 
 def _mark_compaction(sid) -> None:
@@ -87,6 +88,23 @@ def _signed_out(payload: dict) -> None:
     sys.stdout.write(json.dumps({"systemMessage": msg}))
 
 
+def _session_query(payload: dict) -> dict:
+    """What names this session to the server on its reads: the session id (real ids only — never
+    the 'default' fallback, which the server ignores anyway) and the repository it is working in.
+    The first read that names a session pins it to a space, and the repository is how a repo the
+    user mapped to a space starts there. Same keys and same id as the per-prompt hook."""
+    q = {}
+    sid = str(payload.get("session_id") or payload.get("conversation_id") or "")
+    if len(sid) >= 8 and sid.lower() != "default":
+        q["session_id"] = sid
+    cwd = (payload.get("cwd") or (payload.get("workspace_roots") or [None])[0]
+           or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+    repo = _repo.repo_id(cwd)
+    if repo:
+        q["repo"] = repo
+    return q
+
+
 def main() -> int:
     try:
         payload = {}
@@ -106,7 +124,11 @@ def main() -> int:
 
         prefix = _creds.path_prefix()
         workspace = _creds.workspace()
-        url = f"{base}{prefix}/working-set"
+        # The session's FIRST memory read: naming the session (and repo) here pins it before
+        # anything is injected, so this working set comes from the space every later read and
+        # capture of the session uses. An older server ignores both params (account default).
+        sq = _session_query(payload)
+        url = f"{base}{prefix}/working-set" + (("?" + urllib.parse.urlencode(sq)) if sq else "")
 
         req = urllib.request.Request(url, headers={"x-api-key": key, "X-Assertion-Workspace": workspace})
         with urllib.request.urlopen(req, timeout=10) as resp:
@@ -158,11 +180,9 @@ def main() -> int:
                     pass
             if src != "compact":
                 try:
-                    # Session pinning: naming the session on the recap call is the canonical
-                    # pin-creation moment server-side (first-seen binds to the current default).
-                    # Only real ids — never the 'default' fallback (server ignores it anyway).
-                    _sid = payload.get("session_id") or payload.get("conversation_id") or ""
-                    _sid_q = ("?" + urllib.parse.urlencode({"session_id": _sid})) if len(_sid) >= 8 else ""
+                    # Session pinning: the recap names the session too (and its repo), so on a
+                    # server that predates the working-set pin this is still where the pin is made.
+                    _sid_q = ("?" + urllib.parse.urlencode(sq)) if sq.get("session_id") else ""
                     rreq = urllib.request.Request(
                         f"{base}{prefix}/recap{_sid_q}",
                         headers={"x-api-key": key, "X-Assertion-Workspace": workspace})

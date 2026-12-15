@@ -14,37 +14,19 @@ from __future__ import annotations
 
 import json
 import os
-import re
-import subprocess
 import sys
 import tempfile
 import urllib.request
 
 import _creds
+import _repo
 
 
 def _detect_repo(cwd: str) -> str:
     """Provenance: the codebase this turn happened in — the reliable 'same project' signal for coding
-    work (claims are semantically diverse but share one repo). Prefer the git remote (org/repo), else
-    the git toplevel dir name; empty if not a git repo. Best-effort, never blocks the turn."""
-    cwd = cwd or os.getcwd()
-    try:
-        url = subprocess.run(["git", "-C", cwd, "config", "--get", "remote.origin.url"],
-                             capture_output=True, text=True, timeout=2).stdout.strip()
-        if url:
-            url = re.sub(r"^git@[^:]+:", "", url)       # git@github.com:org/repo.git -> org/repo.git
-            url = re.sub(r"^https?://[^/]+/", "", url)   # https://github.com/org/repo.git -> org/repo.git
-            return re.sub(r"\.git$", "", url)
-    except Exception:
-        pass
-    try:
-        top = subprocess.run(["git", "-C", cwd, "rev-parse", "--show-toplevel"],
-                             capture_output=True, text=True, timeout=2).stdout.strip()
-        if top:
-            return os.path.basename(top)
-    except Exception:
-        pass
-    return ""
+    work (claims are semantically diverse but share one repo). The same id every hook sends (_repo):
+    the origin remote as owner/name, else the main checkout's name; empty outside a repository."""
+    return _repo.repo_id(cwd or os.getcwd())
 
 # Target defaults to PROD; ASSERTION_SERVER_URL (or the credentials file) redirects to dev.
 _BASE = _creds.server_url()
