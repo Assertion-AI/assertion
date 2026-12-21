@@ -8,10 +8,11 @@ becomes a GitHub release when it reaches `main`.
 - `/assertion:space` (Cursor: `/assertion-space`; Codex: the `assertion-space` skill) now names the
   space new sessions really start in. Before, it said "personal" whenever the default had been
   picked in Studio, because the memory server's reply had no such field. It now uses the server's
-  answer when it gives one, and otherwise the space Studio saved, as long as it is still one of
-  your spaces (a deleted space, or one you were removed from, reads as personal, which is where new
-  sessions go). The repository-mapping messages (`--map-repo`, `--show-repo`, `--unmap-repo`) name
-  the same default.
+  answer when it gives one, and otherwise the space Studio saved, as long as it is still a space of
+  your own organization that you belong to (a deleted space, one you were removed from, or a space
+  shared with you from another organization reads as personal, which is where new sessions go).
+  The repository-mapping messages (`--map-repo`, `--show-repo`, `--unmap-repo`) name the same
+  default, as "your default space: <name>."
 - Its last line now links the page where the default is changed, with what to press:
   `studio.assertion-ai.com/memory?space=<your default>` (Reset default, or open another space and
   press Make default), or `studio.assertion-ai.com/memory` when the default is personal. It used to

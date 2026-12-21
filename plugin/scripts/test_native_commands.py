@@ -248,6 +248,15 @@ spaces_reply(active="gone-space")                       # deleted, or I was remo
 rc, out = run(["space", "--session", SID2])
 check("default: older server, active isn't one of my spaces -> personal",
       "Default for new sessions:  personal" in out and PERSONAL_LINK in out and "gone-space" not in out, out)
+# A guest space (another org's space, listed by its space id with guest: true): the server's
+# _is_member reads workspaces/{my org}__{id}, which doesn't exist for it, so new sessions go personal.
+GUEST = {"workspace": "sp_guest123", "name": "Partner Space", "member_count": 4, "is_owner": False, "guest": True}
+SPACES["spaces"].append(GUEST)
+spaces_reply(active="sp_guest123")
+rc, out = run(["space", "--session", SID2])
+check("default: older server, active is a guest space (another org) -> personal, as the server pins",
+      "Default for new sessions:  personal" in out and PERSONAL_LINK in out and "sp_guest123" in out, out)
+SPACES["spaces"].remove(GUEST)
 spaces_reply()                                          # never set
 rc, out = run(["space", "--session", SID2])
 check("default: never set -> personal, links the Memory page", "Default for new sessions:  personal" in out and PERSONAL_LINK in out, out)

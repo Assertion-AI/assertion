@@ -211,11 +211,11 @@ def space(*args, cwd=None):
     return script("assertion.py", None, ("space", "--client", "claude-code", *args), cwd=cwd)
 CALLS.clear()
 rc, out, err = space("--show-repo", cwd=os.path.join(app, "src"))
-check("show-repo: unmapped, says the default", rc == 0 and "Repository Acme/app is not mapped" in out and "your default space (personal)" in out, out + err)
+check("show-repo: unmapped, says the default", rc == 0 and "Repository Acme/app is not mapped" in out and "your default space: personal." in out, out + err)
 _saved = dict(SPACES); SPACES.pop("default_for_new_sessions", None); SPACES["active"] = "team-alpha"
 rc, out, err = space("--show-repo", cwd=os.path.join(app, "src"))
 check("show-repo: default chosen in Studio is named (older server: from active)",
-      rc == 0 and "your default space (Team Alpha (team space, 3 members))" in out, out + err)
+      rc == 0 and "your default space: Team Alpha (team space, 3 members)." in out, out + err)
 SPACES.clear(); SPACES.update(_saved)
 rc, out, err = space("--map-repo", "Team Alpha", cwd=os.path.join(T, "app-feature"))
 post = [c for c in calls("/me/project-binding") if c[0] == "POST"]
@@ -241,7 +241,7 @@ check("map-repo outside a repository: refuses, nothing sent", rc == 1 and "not i
 BIND["Acme/app"] = ("project_1a2b3c4d_shared", None)
 rc, out, err = space("--show-repo", cwd=app)
 check("show-repo with a non-plugin binding: not mapped, default applies, the link is explained without assuming a share",
-      rc == 0 and "Repository Acme/app is not mapped" in out and "your default space (personal)" in out
+      rc == 0 and "Repository Acme/app is not mapped" in out and "your default space: personal." in out
       and "from a shared project, or a mapping saved before an update" in out and "--map-repo <space>" in out
       and "project_1a2b3c4d_shared" not in out, out + err)
 # F8: unmap leaves a non-plugin binding alone
@@ -262,7 +262,7 @@ BIND["Acme/app"] = ("team-alpha", "plugin_map"); UNREACHABLE.add("team-alpha")
 rc, out, err = space("--show-repo", cwd=app)
 check("show-repo, mapped but no longer a member: says so and that new chats use the default",
       rc == 0 and "is mapped to Team Alpha" in out and "you're no longer a member of that space" in out
-      and "your default space (personal)" in out and "begin in that space" not in out, out + err)
+      and "your default space: personal." in out and "begin in that space" not in out, out + err)
 UNREACHABLE.clear()
 rc, out, err = space("--unmap-repo", cwd=app)
 check("unmap-repo with the user's own mapping: removed", rc == 0 and BIND == {} and "no longer mapped" in out, out)
