@@ -620,7 +620,7 @@ def cmd_logout(a) -> int:
         print(f"Note: {n}")
     if removed:
         print("This only signs out this computer; the key still works anywhere else you use it. "
-              "To turn it off everywhere, rotate it at studio.assertion-ai.com/plugin.")
+              "To turn it off everywhere, rotate it at https://studio.assertion-ai.com/plugin.")
         print("Sign back in any time: " + {"claude-code": "/assertion:login", "cursor": "/assertion-login"}.get(
             client, "ask Codex to sign in to Assertion (the assertion-login skill)") + ".")
     return 1 if notes else 0
@@ -657,7 +657,11 @@ def _session_space(sid: str) -> dict | None:
 
 # Where the default for new sessions is changed: Studio's Memory page, on the space it shows
 # ("Make default"; "Reset default" goes back to personal).
-STUDIO_MEMORY_URL = "studio.assertion-ai.com/memory"
+STUDIO_MEMORY_URL = "https://studio.assertion-ai.com/memory"
+# Studio labels the two buttons by what the user's clients can do: "Make default" / "Reset default"
+# when sessions pin their space, else "Contribute here" / "Stop contributing" (Memory.jsx pinsSessions).
+MAKE_DEFAULT = "Make default (Contribute here on some accounts)"
+RESET_DEFAULT = "Reset default (Stop contributing on some accounts)"
 
 
 def _default_space(data: dict, spaces: list, personal: str) -> str:
@@ -682,10 +686,10 @@ def _default_space(data: dict, spaces: list, personal: str) -> str:
 def _change_default_line(default_id: str, personal: str) -> str:
     if default_id == personal:
         return (f"Change the default for new sessions at {STUDIO_MEMORY_URL}: open a space there and "
-                "press Make default.")
+                f"press {MAKE_DEFAULT}.")
     return (f"Change the default for new sessions at {STUDIO_MEMORY_URL}?space="
-            f"{urllib.parse.quote(default_id, safe='')}: press Reset default to go back to personal, "
-            "or open another space there and press Make default.")
+            f"{urllib.parse.quote(default_id, safe='')}: press {RESET_DEFAULT} to go back to personal, "
+            f"or open another space there and press {MAKE_DEFAULT}.")
 
 
 def cmd_space(a) -> int:
@@ -720,6 +724,9 @@ def _list_spaces(a, sid, spaces, personal, default_id) -> int:
         print("  This session:              shown in the memory note at the top of each reply"
               if a.client != "claude-code" else "  This session:              (could not be read)")
     print(f"  Default for new sessions:  {_space_label(default_id, spaces, personal)}")
+    mapped = _mapped_here(a, spaces, personal)
+    if mapped:
+        print(f"  New chats in this repo:    {mapped[1]} (mapped for {mapped[0]})")
     print("")
     rows = [("personal", "", "just you")]
     for s in spaces:
@@ -799,6 +806,22 @@ def _binding(method: str, body=None, query: dict | None = None):
     if query:
         url += "?" + urllib.parse.urlencode(query)
     return _http(method, url, body, {"x-api-key": _creds.api_key()})
+
+
+def _mapped_here(a, spaces, personal):
+    """(repo id, space label) when the repository this command runs in has a mapping that starts new
+    chats (the --show-repo lookup: one GET /me/project-binding), else None. Codex runs its skill from
+    the skill's own folder, so without --repo-dir there is no telling which repository it means."""
+    if a.client == "codex" and not a.repo_dir:
+        return None
+    rid = _repo.repo_id(a.repo_dir or os.getcwd())
+    if not rid:
+        return None
+    status, cur = _binding("GET", query={"repo": rid})
+    if (status != 200 or not isinstance(cur, dict) or cur.get("source") != MAP_SOURCE
+            or not cur.get("starts_sessions") or not cur.get("workspace")):
+        return None
+    return rid, _space_label(cur["workspace"], spaces, personal)
 
 
 OTHER_LINK = ("a link that doesn't set where new chats start (from a shared project, or a mapping "

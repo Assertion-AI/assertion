@@ -6,8 +6,10 @@ description: Show the user's Assertion memory spaces, switch this session to one
 Run exactly one command, from this skill's directory. To list spaces:
 
 ```
-python3 ../../../scripts/assertion.py space --client codex
+python3 ../../../scripts/assertion.py space --client codex --repo-dir "<the directory this session is working in>"
 ```
+
+(`--repo-dir` lets the listing say when this session's repository is mapped to a space.)
 
 To switch ("switch to X", "use the X space"), add the space name the user gave, in quotes, to
 the end of that command (use `personal` for their own space). The user naming the space is the

@@ -62,6 +62,11 @@ class Fake(BaseHTTPRequestHandler):
             S["delta_calls"].append(q); sid = q.get("session_id")
             if sid and S["pending"]: S["pins"][sid] = S["pending"]; S["pending"] = None   # claim, as _session_route does
             ws = S["pins"].get(sid, "home_u1")
+            # An explicit workspace header (ASSERTION_WORKSPACE) wins over the session's pin, as the
+            # server's resolve() honors a requested workspace the caller can reach.
+            hdr = (self.headers.get("X-Assertion-Workspace") or "").strip()
+            if hdr and hdr != "default":
+                ws = hdr
             n = 3 if ws == "team-alpha" else 1
             return self._send(200, {"changed": [], "effective_space": {"workspace": ws, "personal": ws == "home_u1",
                                                                        "name": "Team Alpha" if n == 3 else ws, "member_count": n}})
@@ -228,9 +233,11 @@ check("space: a literal ${CLAUDE_SESSION_ID} is never sent as a session id", sub
 # ---- 6b. the default for new sessions: its real name, and where to change it ------------------
 SID2 = "8a2b3c4d-dddd-eeee-ffff-1234567890ab"
 TEAM_DEFAULT = "Default for new sessions:  Team Alpha (team space, 3 members)"
-TEAM_LINK = ("Change the default for new sessions at studio.assertion-ai.com/memory?space=team-alpha: "
-             "press Reset default to go back to personal, or open another space there and press Make default.")
-PERSONAL_LINK = "Change the default for new sessions at studio.assertion-ai.com/memory: open a space there and press Make default."
+TEAM_LINK = ("Change the default for new sessions at https://studio.assertion-ai.com/memory?space=team-alpha: "
+             "press Reset default (Stop contributing on some accounts) to go back to personal, or open another "
+             "space there and press Make default (Contribute here on some accounts).")
+PERSONAL_LINK = ("Change the default for new sessions at https://studio.assertion-ai.com/memory: open a space there "
+                 "and press Make default (Contribute here on some accounts).")
 def spaces_reply(**kw):
     SPACES.pop("default_for_new_sessions", None); SPACES.pop("active", None); SPACES.update(kw)
 spaces_reply(default_for_new_sessions="team-alpha", active="team-alpha")
@@ -261,11 +268,13 @@ spaces_reply()                                          # never set
 rc, out = run(["space", "--session", SID2])
 check("default: never set -> personal, links the Memory page", "Default for new sessions:  personal" in out and PERSONAL_LINK in out, out)
 spaces_reply(active="team-alpha")
-rc0, plain = run(["space", "--session", SID])
-rc1, envd = run(["space", "--session", SID], ASSERTION_WORKSPACE="dev-sam")
-check("default: ASSERTION_WORKSPACE doesn't change the account default line", TEAM_DEFAULT in envd, envd)
-check("default: ASSERTION_WORKSPACE leaves 'This session' as the server reports it",
-      plain == envd and "This session:              Team Alpha (team space, 3 members)" in envd, envd)
+rc0, plain = run(["space", "--session", SID])          # SID is pinned to team-alpha (switched above)
+rc1, envd = run(["space", "--session", SID], ASSERTION_WORKSPACE="home_u1")
+check("default: ASSERTION_WORKSPACE doesn't change the account default line", TEAM_DEFAULT in plain and TEAM_DEFAULT in envd, envd)
+check("default: without ASSERTION_WORKSPACE, 'This session' is the session's pin",
+      "This session:              Team Alpha (team space, 3 members)" in plain, plain)
+check("default: with ASSERTION_WORKSPACE, 'This session' is what the server reports for it (the env space)",
+      "This session:              personal" in envd, envd)
 spaces_reply(default_for_new_sessions="personal")
 
 os.remove(CREDS)
@@ -418,7 +427,7 @@ check("logout: says who was signed out, and that memory is off", rc == 0 and "Si
       and "Memory is off" in out, out)
 check("logout: says what happens to this session's memory tools", "keep working until you close it" in out, out)
 check("logout: says it is this computer only, and where to turn the key off everywhere",
-      "only signs out this computer" in out and "studio.assertion-ai.com/plugin" in out, out)
+      "only signs out this computer" in out and "https://studio.assertion-ai.com/plugin" in out, out)
 check("logout: never prints the key", KEY not in out)
 check("logout: credentials file gone (nothing else was in it)", not os.path.exists(CREDS))
 cm = json.load(open(CUR))

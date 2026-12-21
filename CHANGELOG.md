@@ -14,10 +14,15 @@ becomes a GitHub release when it reaches `main`.
   The repository-mapping messages (`--map-repo`, `--show-repo`, `--unmap-repo`) name the same
   default, as "your default space: <name>."
 - Its last line now links the page where the default is changed, with what to press:
-  `studio.assertion-ai.com/memory?space=<your default>` (Reset default, or open another space and
-  press Make default), or `studio.assertion-ai.com/memory` when the default is personal. It used to
+  `https://studio.assertion-ai.com/memory?space=<your default>` (Reset default, or open another space
+  and press Make default; Studio shows these as Stop contributing / Contribute here on some
+  accounts), or `https://studio.assertion-ai.com/memory` when the default is personal. It used to
   link `studio.assertion-ai.com/agent`, which opens the account page, where the default can't be
-  changed.
+  changed. Studio links the plugin prints now start with `https://`, so terminals make them
+  clickable.
+- Run inside a repository mapped to a space, the space listing adds "New chats in this repo: <space>
+  (mapped for <repo>)", so the account default isn't mistaken for where chats in that repository
+  start. In Codex the `assertion-space` skill passes the session's folder (`--repo-dir`) for this.
 
 ## [0.3.10] — 2026-12-14
 
