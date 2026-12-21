@@ -227,7 +227,7 @@ check("map-repo: says which repo, which space, and that it applies to NEW chats"
 rc, out, err = space("--show-repo", "--repo-dir", app)
 check("show-repo (--repo-dir, from elsewhere): mapped", rc == 0 and "is mapped to Team Alpha (team space, 3 members)" in out, out + err)
 # The plain listing, inside a mapped repository, says where new chats in it start (the same lookup).
-MAPPED_LINE = "New chats in this repo:    Team Alpha (team space, 3 members) (mapped for Acme/app)"
+MAPPED_LINE = "New chats in this repo:    Team Alpha (team space, 3 members), mapped for Acme/app"
 rc, out, err = space(cwd=os.path.join(app, "src"))
 check("list in a mapped repo: says new chats here start in the mapped space", rc == 0 and MAPPED_LINE in out
       and "Default for new sessions:  personal" in out, out + err)

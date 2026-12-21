@@ -20,8 +20,8 @@ becomes a GitHub release when it reaches `main`.
   link `studio.assertion-ai.com/agent`, which opens the account page, where the default can't be
   changed. Studio links the plugin prints now start with `https://`, so terminals make them
   clickable.
-- Run inside a repository mapped to a space, the space listing adds "New chats in this repo: <space>
-  (mapped for <repo>)", so the account default isn't mistaken for where chats in that repository
+- Run inside a repository mapped to a space, the space listing adds "New chats in this repo: <space>,
+  mapped for <repo>", so the account default isn't mistaken for where chats in that repository
   start. In Codex the `assertion-space` skill passes the session's folder (`--repo-dir`) for this.
 
 ## [0.3.10] — 2026-12-14

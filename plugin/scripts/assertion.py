@@ -726,7 +726,7 @@ def _list_spaces(a, sid, spaces, personal, default_id) -> int:
     print(f"  Default for new sessions:  {_space_label(default_id, spaces, personal)}")
     mapped = _mapped_here(a, spaces, personal)
     if mapped:
-        print(f"  New chats in this repo:    {mapped[1]} (mapped for {mapped[0]})")
+        print(f"  New chats in this repo:    {mapped[1]}, mapped for {mapped[0]}")
     print("")
     rows = [("personal", "", "just you")]
     for s in spaces:
