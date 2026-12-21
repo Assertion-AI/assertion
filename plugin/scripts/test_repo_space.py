@@ -212,6 +212,11 @@ def space(*args, cwd=None):
 CALLS.clear()
 rc, out, err = space("--show-repo", cwd=os.path.join(app, "src"))
 check("show-repo: unmapped, says the default", rc == 0 and "Repository Acme/app is not mapped" in out and "your default space (personal)" in out, out + err)
+_saved = dict(SPACES); SPACES.pop("default_for_new_sessions", None); SPACES["active"] = "team-alpha"
+rc, out, err = space("--show-repo", cwd=os.path.join(app, "src"))
+check("show-repo: default chosen in Studio is named (older server: from active)",
+      rc == 0 and "your default space (Team Alpha (team space, 3 members))" in out, out + err)
+SPACES.clear(); SPACES.update(_saved)
 rc, out, err = space("--map-repo", "Team Alpha", cwd=os.path.join(T, "app-feature"))
 post = [c for c in calls("/me/project-binding") if c[0] == "POST"]
 check("map-repo: posts the repo id and the space id", post and post[-1][3] == {"repo": "Acme/app", "workspace": "team-alpha", "source": "plugin_map"}, post)

@@ -655,6 +655,34 @@ def _session_space(sid: str) -> dict | None:
     return None
 
 
+# Where the default for new sessions is changed: Studio's Memory page, on the space it shows
+# ("Make default"; "Reset default" goes back to personal).
+STUDIO_MEMORY_URL = "studio.assertion-ai.com/memory"
+
+
+def _default_space(data: dict, spaces: list, personal: str) -> str:
+    """The id of the space NEW sessions start in (the account default, set in Studio). The server's
+    own answer when it gives one (it checks membership the way session pinning does); an older
+    server doesn't, so fall back to the space Studio saved (`active`), but only while it is still
+    one of the user's spaces: a deleted space, or one they were removed from, means personal."""
+    srv = (data.get("default_for_new_sessions") or "").strip()
+    if srv:
+        return personal if srv in ("personal", personal) else srv
+    active = (data.get("active") or "").strip()
+    if active and active in {s.get("workspace") for s in spaces}:
+        return active
+    return personal
+
+
+def _change_default_line(default_id: str, personal: str) -> str:
+    if default_id == personal:
+        return (f"Change the default for new sessions at {STUDIO_MEMORY_URL}: open a space there and "
+                "press Make default.")
+    return (f"Change the default for new sessions at {STUDIO_MEMORY_URL}?space="
+            f"{urllib.parse.quote(default_id, safe='')}: press Reset default to go back to personal, "
+            "or open another space there and press Make default.")
+
+
 def cmd_space(a) -> int:
     if not _creds.api_key():
         print("You're not signed in to Assertion, so memory is off. " + _login_hint(a.client))
@@ -668,8 +696,7 @@ def cmd_space(a) -> int:
         return 1
     personal = data.get("personal") or "default"
     spaces = [s for s in data.get("spaces") or [] if s.get("workspace") and s.get("workspace") != personal]
-    default = data.get("default_for_new_sessions") or "personal"
-    default_id = personal if default == "personal" else default
+    default_id = _default_space(data, spaces, personal)
     sid = _usable_sid(a.session)
     name = " ".join(a.name or []).strip()
     if a.map_repo is not None or a.unmap_repo or a.show_repo:
@@ -702,7 +729,7 @@ def _list_spaces(a, sid, spaces, personal, default_id) -> int:
     print("")
     print(f"Switch this session: {_how(a.client, '<name>', 'switch to <name>', skill=True)}. "
           f"Back to your own: {_how(a.client, 'personal', 'switch to personal')}.")
-    print("Change the default for new sessions at studio.assertion-ai.com/agent")
+    print(_change_default_line(default_id, personal))
     return 0
 
 

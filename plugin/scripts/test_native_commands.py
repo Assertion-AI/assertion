@@ -225,6 +225,40 @@ check("space from Cursor (no session id): switches from the next message, says s
 check("space: a literal ${CLAUDE_SESSION_ID} is never sent as a session id", subprocess.run([sys.executable, "-c",
       "import sys; sys.path.insert(0, %r); import assertion as a; print(repr(a._usable_sid('${CLAUDE_SESSION_ID}')))" % HERE],
       capture_output=True, text=True).stdout.strip() == "''")
+# ---- 6b. the default for new sessions: its real name, and where to change it ------------------
+SID2 = "8a2b3c4d-dddd-eeee-ffff-1234567890ab"
+TEAM_DEFAULT = "Default for new sessions:  Team Alpha (team space, 3 members)"
+TEAM_LINK = ("Change the default for new sessions at studio.assertion-ai.com/memory?space=team-alpha: "
+             "press Reset default to go back to personal, or open another space there and press Make default.")
+PERSONAL_LINK = "Change the default for new sessions at studio.assertion-ai.com/memory: open a space there and press Make default."
+def spaces_reply(**kw):
+    SPACES.pop("default_for_new_sessions", None); SPACES.pop("active", None); SPACES.update(kw)
+spaces_reply(default_for_new_sessions="team-alpha", active="team-alpha")
+rc, out = run(["space", "--session", SID2])
+check("default: server names it -> the team space's real name", rc == 0 and TEAM_DEFAULT in out, out)
+check("default: team space -> links that space's Studio page, says what to press", TEAM_LINK in out and "/agent" not in out, out)
+spaces_reply(default_for_new_sessions="personal", active="team-alpha")
+rc, out = run(["space", "--session", SID2])
+check("default: the server's answer wins over a stale active", "Default for new sessions:  personal" in out and PERSONAL_LINK in out, out)
+spaces_reply(active="team-alpha")                       # today's server: no field, Studio's choice in `active`
+for client in ("claude-code", "codex", "cursor"):
+    rc, out = run(["space", "--client", client, "--session", SID2])
+    check(f"default ({client}): older server, active is one of my spaces -> that space", TEAM_DEFAULT in out and TEAM_LINK in out, out)
+spaces_reply(active="gone-space")                       # deleted, or I was removed from it
+rc, out = run(["space", "--session", SID2])
+check("default: older server, active isn't one of my spaces -> personal",
+      "Default for new sessions:  personal" in out and PERSONAL_LINK in out and "gone-space" not in out, out)
+spaces_reply()                                          # never set
+rc, out = run(["space", "--session", SID2])
+check("default: never set -> personal, links the Memory page", "Default for new sessions:  personal" in out and PERSONAL_LINK in out, out)
+spaces_reply(active="team-alpha")
+rc0, plain = run(["space", "--session", SID])
+rc1, envd = run(["space", "--session", SID], ASSERTION_WORKSPACE="dev-sam")
+check("default: ASSERTION_WORKSPACE doesn't change the account default line", TEAM_DEFAULT in envd, envd)
+check("default: ASSERTION_WORKSPACE leaves 'This session' as the server reports it",
+      plain == envd and "This session:              Team Alpha (team space, 3 members)" in envd, envd)
+spaces_reply(default_for_new_sessions="personal")
+
 os.remove(CREDS)
 rc, out = run(["space"])
 check("space: signed out -> points at /assertion:login", rc == 1 and "/assertion:login" in out, out)
