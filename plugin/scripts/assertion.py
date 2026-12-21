@@ -620,7 +620,7 @@ def cmd_logout(a) -> int:
         print(f"Note: {n}")
     if removed:
         print("This only signs out this computer; the key still works anywhere else you use it. "
-              "To turn it off everywhere, rotate it at studio.assertion-ai.com/plugin.")
+              "To turn it off everywhere, rotate it at https://studio.assertion-ai.com/plugin.")
         print("Sign back in any time: " + {"claude-code": "/assertion:login", "cursor": "/assertion-login"}.get(
             client, "ask Codex to sign in to Assertion (the assertion-login skill)") + ".")
     return 1 if notes else 0
@@ -655,6 +655,43 @@ def _session_space(sid: str) -> dict | None:
     return None
 
 
+# Where the default for new sessions is changed: Studio's Memory page, on the space it shows
+# ("Make default"; "Reset default" goes back to personal).
+STUDIO_MEMORY_URL = "https://studio.assertion-ai.com/memory"
+# Studio labels the two buttons by what the user's clients can do: "Make default" / "Reset default"
+# when sessions pin their space, else "Contribute here" / "Stop contributing" (Memory.jsx pinsSessions).
+MAKE_DEFAULT = "Make default (Contribute here on some accounts)"
+RESET_DEFAULT = "Reset default (Stop contributing on some accounts)"
+
+
+def _default_space(data: dict, spaces: list, personal: str) -> str:
+    """The id of the space NEW sessions start in (the account default, set in Studio). The server's
+    own answer when it gives one (auto_insight_api: workspaces.default_for_new_sessions). An older
+    server doesn't give one, so make the choice its session pinning makes (_default_for): the space
+    Studio saved (`active`) only while the user is a member of that space's record IN THEIR OWN ORG
+    (_is_member reads workspaces/{caller org}__{active}), else personal. The listed spaces of the
+    caller's org are exactly those records; a guest space (`guest: true`, a space in another org,
+    listed by its space id) never passes that check, nor does a deleted space or one they left.
+    Anything the reply can't vouch for means personal."""
+    srv = (data.get("default_for_new_sessions") or "").strip()
+    if srv:
+        return personal if srv in ("personal", personal) else srv
+    active = (data.get("active") or "").strip()
+    own_org = {s.get("workspace") for s in spaces if not s.get("guest")}
+    if active and active in own_org:
+        return active
+    return personal
+
+
+def _change_default_line(default_id: str, personal: str) -> str:
+    if default_id == personal:
+        return (f"Change the default for new sessions at {STUDIO_MEMORY_URL}: open a space there and "
+                f"press {MAKE_DEFAULT}.")
+    return (f"Change the default for new sessions at {STUDIO_MEMORY_URL}?space="
+            f"{urllib.parse.quote(default_id, safe='')}: press {RESET_DEFAULT} to go back to personal, "
+            f"or open another space there and press {MAKE_DEFAULT}.")
+
+
 def cmd_space(a) -> int:
     if not _creds.api_key():
         print("You're not signed in to Assertion, so memory is off. " + _login_hint(a.client))
@@ -668,8 +705,7 @@ def cmd_space(a) -> int:
         return 1
     personal = data.get("personal") or "default"
     spaces = [s for s in data.get("spaces") or [] if s.get("workspace") and s.get("workspace") != personal]
-    default = data.get("default_for_new_sessions") or "personal"
-    default_id = personal if default == "personal" else default
+    default_id = _default_space(data, spaces, personal)
     sid = _usable_sid(a.session)
     name = " ".join(a.name or []).strip()
     if a.map_repo is not None or a.unmap_repo or a.show_repo:
@@ -688,6 +724,9 @@ def _list_spaces(a, sid, spaces, personal, default_id) -> int:
         print("  This session:              shown in the memory note at the top of each reply"
               if a.client != "claude-code" else "  This session:              (could not be read)")
     print(f"  Default for new sessions:  {_space_label(default_id, spaces, personal)}")
+    mapped = _mapped_here(a, spaces, personal)
+    if mapped:
+        print(f"  New chats in this repo:    {mapped[1]}, mapped for {mapped[0]}")
     print("")
     rows = [("personal", "", "just you")]
     for s in spaces:
@@ -702,7 +741,7 @@ def _list_spaces(a, sid, spaces, personal, default_id) -> int:
     print("")
     print(f"Switch this session: {_how(a.client, '<name>', 'switch to <name>', skill=True)}. "
           f"Back to your own: {_how(a.client, 'personal', 'switch to personal')}.")
-    print("Change the default for new sessions at studio.assertion-ai.com/agent")
+    print(_change_default_line(default_id, personal))
     return 0
 
 
@@ -769,6 +808,22 @@ def _binding(method: str, body=None, query: dict | None = None):
     return _http(method, url, body, {"x-api-key": _creds.api_key()})
 
 
+def _mapped_here(a, spaces, personal):
+    """(repo id, space label) when the repository this command runs in has a mapping that starts new
+    chats (the --show-repo lookup: one GET /me/project-binding), else None. Codex runs its skill from
+    the skill's own folder, so without --repo-dir there is no telling which repository it means."""
+    if a.client == "codex" and not a.repo_dir:
+        return None
+    rid = _repo.repo_id(a.repo_dir or os.getcwd())
+    if not rid:
+        return None
+    status, cur = _binding("GET", query={"repo": rid})
+    if (status != 200 or not isinstance(cur, dict) or cur.get("source") != MAP_SOURCE
+            or not cur.get("starts_sessions") or not cur.get("workspace")):
+        return None
+    return rid, _space_label(cur["workspace"], spaces, personal)
+
+
 OTHER_LINK = ("a link that doesn't set where new chats start (from a shared project, or a mapping "
               "saved before an update)")
 
@@ -784,7 +839,7 @@ def _repo_mapping(a, spaces, personal, default_id) -> int:
     default_label = _space_label(default_id, spaces, personal)
     if not rid:
         print("This folder is not inside a git repository, so there is no repository to map. "
-              f"New chats here use your default space ({default_label}).")
+              f"New chats here use your default space: {default_label}.")
         return 1
     status, cur = _binding("GET", query={"repo": rid})
     if status != 200 or not isinstance(cur, dict):
@@ -796,19 +851,19 @@ def _repo_mapping(a, spaces, personal, default_id) -> int:
 
     if a.show_repo:
         if not ws:
-            print(f"Repository {rid} is not mapped. New chats in it use your default space ({default_label}).")
+            print(f"Repository {rid} is not mapped. New chats in it use your default space: {default_label}.")
         elif not current:
             print(f"Repository {rid} has a mapping saved to {_space_label(ws, spaces, personal)}, but this memory "
                   "server doesn't use mappings for new chats yet. Until it is updated, new chats in it use your "
-                  f"default space ({default_label}).")
+                  f"default space: {default_label}.")
         elif mine and cur.get("starts_sessions"):
             print(f"Repository {rid} is mapped to {_space_label(ws, spaces, personal)}.")
             print("New chats started in it (from any subfolder or worktree) begin in that space.")
         elif mine:
             print(f"Repository {rid} is mapped to {_space_label(ws, spaces, personal)}, but you're no longer a member "
-                  f"of that space, so new chats in it use your default space ({default_label}).")
+                  f"of that space, so new chats in it use your default space: {default_label}.")
         else:
-            print(f"Repository {rid} is not mapped. New chats in it use your default space ({default_label}).")
+            print(f"Repository {rid} is not mapped. New chats in it use your default space: {default_label}.")
             print(f"It has {OTHER_LINK}. " + (f"Run {map_it} to choose a space for new chats." if a.client in _SLASH
                                               else f"To choose a space for new chats, {map_it}."))
         print(f"Map it: {map_it}. Remove the mapping: {unmap_it}.")
@@ -818,10 +873,10 @@ def _repo_mapping(a, spaces, personal, default_id) -> int:
         if ws and not current:
             print("This memory server can't tell a mapping from other links yet, so nothing was removed. "
                   f"Its mapping isn't used for new chats until the server is updated; new chats use your "
-                  f"default space ({default_label}).")
+                  f"default space: {default_label}.")
             return 1
         if not mine:
-            print(f"Repository {rid} has no mapping to remove. New chats in it use your default space ({default_label}).")
+            print(f"Repository {rid} has no mapping to remove. New chats in it use your default space: {default_label}.")
             if ws:
                 print(f"It has {OTHER_LINK}; that was left as it is.")
             return 0
@@ -829,7 +884,7 @@ def _repo_mapping(a, spaces, personal, default_id) -> int:
         if status != 200:
             print(f"Could not remove the mapping for {rid} ({(d or {}).get('error') if isinstance(d, dict) else d or status}). Nothing changed.")
             return 1
-        print(f"Repository {rid} is no longer mapped. New chats in it use your default space ({default_label}).")
+        print(f"Repository {rid} is no longer mapped. New chats in it use your default space: {default_label}.")
         print("Chats already open keep the space they started in.")
         return 0
 
@@ -849,7 +904,7 @@ def _repo_mapping(a, spaces, personal, default_id) -> int:
     print(f"Mapped repository {rid} to {label}.")
     if d.get("source") != MAP_SOURCE:
         print("The memory server doesn't start chats from a mapping yet, so for now new chats still use "
-              f"your default space ({default_label}). After it is updated, run this again to use it.")
+              f"your default space: {default_label}. After it is updated, run this again to use it.")
         print(f"Undo: {unmap_it}.")
         return 0
     if ws and current and not mine:

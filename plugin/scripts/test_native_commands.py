@@ -62,6 +62,11 @@ class Fake(BaseHTTPRequestHandler):
             S["delta_calls"].append(q); sid = q.get("session_id")
             if sid and S["pending"]: S["pins"][sid] = S["pending"]; S["pending"] = None   # claim, as _session_route does
             ws = S["pins"].get(sid, "home_u1")
+            # An explicit workspace header (ASSERTION_WORKSPACE) wins over the session's pin, as the
+            # server's resolve() honors a requested workspace the caller can reach.
+            hdr = (self.headers.get("X-Assertion-Workspace") or "").strip()
+            if hdr and hdr != "default":
+                ws = hdr
             n = 3 if ws == "team-alpha" else 1
             return self._send(200, {"changed": [], "effective_space": {"workspace": ws, "personal": ws == "home_u1",
                                                                        "name": "Team Alpha" if n == 3 else ws, "member_count": n}})
@@ -225,6 +230,53 @@ check("space from Cursor (no session id): switches from the next message, says s
 check("space: a literal ${CLAUDE_SESSION_ID} is never sent as a session id", subprocess.run([sys.executable, "-c",
       "import sys; sys.path.insert(0, %r); import assertion as a; print(repr(a._usable_sid('${CLAUDE_SESSION_ID}')))" % HERE],
       capture_output=True, text=True).stdout.strip() == "''")
+# ---- 6b. the default for new sessions: its real name, and where to change it ------------------
+SID2 = "8a2b3c4d-dddd-eeee-ffff-1234567890ab"
+TEAM_DEFAULT = "Default for new sessions:  Team Alpha (team space, 3 members)"
+TEAM_LINK = ("Change the default for new sessions at https://studio.assertion-ai.com/memory?space=team-alpha: "
+             "press Reset default (Stop contributing on some accounts) to go back to personal, or open another "
+             "space there and press Make default (Contribute here on some accounts).")
+PERSONAL_LINK = ("Change the default for new sessions at https://studio.assertion-ai.com/memory: open a space there "
+                 "and press Make default (Contribute here on some accounts).")
+def spaces_reply(**kw):
+    SPACES.pop("default_for_new_sessions", None); SPACES.pop("active", None); SPACES.update(kw)
+spaces_reply(default_for_new_sessions="team-alpha", active="team-alpha")
+rc, out = run(["space", "--session", SID2])
+check("default: server names it -> the team space's real name", rc == 0 and TEAM_DEFAULT in out, out)
+check("default: team space -> links that space's Studio page, says what to press", TEAM_LINK in out and "/agent" not in out, out)
+spaces_reply(default_for_new_sessions="personal", active="team-alpha")
+rc, out = run(["space", "--session", SID2])
+check("default: the server's answer wins over a stale active", "Default for new sessions:  personal" in out and PERSONAL_LINK in out, out)
+spaces_reply(active="team-alpha")                       # today's server: no field, Studio's choice in `active`
+for client in ("claude-code", "codex", "cursor"):
+    rc, out = run(["space", "--client", client, "--session", SID2])
+    check(f"default ({client}): older server, active is one of my spaces -> that space", TEAM_DEFAULT in out and TEAM_LINK in out, out)
+spaces_reply(active="gone-space")                       # deleted, or I was removed from it
+rc, out = run(["space", "--session", SID2])
+check("default: older server, active isn't one of my spaces -> personal",
+      "Default for new sessions:  personal" in out and PERSONAL_LINK in out and "gone-space" not in out, out)
+# A guest space (another org's space, listed by its space id with guest: true): the server's
+# _is_member reads workspaces/{my org}__{id}, which doesn't exist for it, so new sessions go personal.
+GUEST = {"workspace": "sp_guest123", "name": "Partner Space", "member_count": 4, "is_owner": False, "guest": True}
+SPACES["spaces"].append(GUEST)
+spaces_reply(active="sp_guest123")
+rc, out = run(["space", "--session", SID2])
+check("default: older server, active is a guest space (another org) -> personal, as the server pins",
+      "Default for new sessions:  personal" in out and PERSONAL_LINK in out and "sp_guest123" in out, out)
+SPACES["spaces"].remove(GUEST)
+spaces_reply()                                          # never set
+rc, out = run(["space", "--session", SID2])
+check("default: never set -> personal, links the Memory page", "Default for new sessions:  personal" in out and PERSONAL_LINK in out, out)
+spaces_reply(active="team-alpha")
+rc0, plain = run(["space", "--session", SID])          # SID is pinned to team-alpha (switched above)
+rc1, envd = run(["space", "--session", SID], ASSERTION_WORKSPACE="home_u1")
+check("default: ASSERTION_WORKSPACE doesn't change the account default line", TEAM_DEFAULT in plain and TEAM_DEFAULT in envd, envd)
+check("default: without ASSERTION_WORKSPACE, 'This session' is the session's pin",
+      "This session:              Team Alpha (team space, 3 members)" in plain, plain)
+check("default: with ASSERTION_WORKSPACE, 'This session' is what the server reports for it (the env space)",
+      "This session:              personal" in envd, envd)
+spaces_reply(default_for_new_sessions="personal")
+
 os.remove(CREDS)
 rc, out = run(["space"])
 check("space: signed out -> points at /assertion:login", rc == 1 and "/assertion:login" in out, out)
@@ -375,7 +427,7 @@ check("logout: says who was signed out, and that memory is off", rc == 0 and "Si
       and "Memory is off" in out, out)
 check("logout: says what happens to this session's memory tools", "keep working until you close it" in out, out)
 check("logout: says it is this computer only, and where to turn the key off everywhere",
-      "only signs out this computer" in out and "studio.assertion-ai.com/plugin" in out, out)
+      "only signs out this computer" in out and "https://studio.assertion-ai.com/plugin" in out, out)
 check("logout: never prints the key", KEY not in out)
 check("logout: credentials file gone (nothing else was in it)", not os.path.exists(CREDS))
 cm = json.load(open(CUR))

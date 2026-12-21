@@ -3,6 +3,27 @@
 Notable changes to the Assertion plugin for Claude Code, Cursor and Codex. Each version here
 becomes a GitHub release when it reaches `main`.
 
+## [0.3.11] — 2026-12-21
+
+- `/assertion:space` (Cursor: `/assertion-space`; Codex: the `assertion-space` skill) now names the
+  space new sessions really start in. Before, it said "personal" whenever the default had been
+  picked in Studio, because the memory server's reply had no such field. It now uses the server's
+  answer when it gives one, and otherwise the space Studio saved, as long as it is still a space of
+  your own organization that you belong to (a deleted space, one you were removed from, or a space
+  shared with you from another organization reads as personal, which is where new sessions go).
+  The repository-mapping messages (`--map-repo`, `--show-repo`, `--unmap-repo`) name the same
+  default, as "your default space: <name>."
+- Its last line now links the page where the default is changed, with what to press:
+  `https://studio.assertion-ai.com/memory?space=<your default>` (Reset default, or open another space
+  and press Make default; Studio shows these as Stop contributing / Contribute here on some
+  accounts), or `https://studio.assertion-ai.com/memory` when the default is personal. It used to
+  link `studio.assertion-ai.com/agent`, which opens the account page, where the default can't be
+  changed. Studio links the plugin prints now start with `https://`, so terminals make them
+  clickable.
+- Run inside a repository mapped to a space, the space listing adds "New chats in this repo: <space>,
+  mapped for <repo>", so the account default isn't mistaken for where chats in that repository
+  start. In Codex the `assertion-space` skill passes the session's folder (`--repo-dir`) for this.
+
 ## [0.3.10] — 2026-12-14
 
 - Map a repository to a memory space: `/assertion:space --map-repo <space>` (Cursor:
